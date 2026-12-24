@@ -1,11 +1,11 @@
+import { allowedOrigin } from './http.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { read, change, Unauthorized } from './db.ts';
 import { tools, RuleError } from './commerce.ts';
 
 export async function handleMcp(request: Request) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== new URL(request.url).origin && origin !== process.env.APP_ORIGIN)
+  if (!allowedOrigin(request))
     return new Response('Invalid origin', { status: 403 });
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
   try {

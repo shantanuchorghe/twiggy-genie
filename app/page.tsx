@@ -20,8 +20,24 @@ import {
 import type { Cart, Order } from '../lib/commerce';
 import type { Profile } from '../lib/catalog';
 
-type Session = { cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
-type Entry = { mine?: boolean; text: string; trace?: string[]; review?: boolean };
+type Session = { aiEnabled: boolean; cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
+type Entry = {
+  mine?: boolean;
+  text: string;
+  trace?: string[];
+  review?: boolean;
+  confirmation_id?: string;
+  choices?: { id: string; name: string; restaurant: string; price: number; eta: number }[];
+};
+function suggestionForNow() {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata',
+  }).format(new Date()));
+  if (hour < 11) return ['☀️','Breakfast picks','Light and mild','Show mild breakfast options'];
+  if (hour < 16) return ['🥘','Lunch for two','Within ₹500','Order lunch for two under ₹500'];
+  if (hour < 19) return ['🥟','Evening snacks','Under ₹200','Show snacks under ₹200'];
+  return ['🥘','Dinner for two','Within ₹500','Order dinner for two under ₹500'];
+}
 const initial: Profile = { city: 'Pune', diet: 'veg', address: '', allergens: [], budget: 500 };
 const diets = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
 const ideas = [
@@ -65,6 +81,7 @@ async function api(path: string, body?: unknown) {
   return response;
 }
 export default function Home() {
+  const [timely, setTimely] = useState(ideas[1]);
   const [session, setSession] = useState<Session>();
   const [messages, setMessages] = useState<Entry[]>([]);
   const [draft, setDraft] = useState('');
@@ -93,6 +110,7 @@ export default function Home() {
   useEffect(() => {
     if (!started.current) {
       started.current = true;
+      setTimely(suggestionForNow());
       void start();
     }
   }, []);
@@ -101,29 +119,28 @@ export default function Home() {
   }, [messages]);
   useEffect(() => {
     if (!order || ['DELIVERED', 'CANCELLED'].includes(order.status)) return;
-    const id = setInterval(async () => {
-      try {
-        const updated = await (await api('commerce/track_order', { order_id: order.order_id })).json();
-        setSession((prev) =>
-          prev && prev.order?.order_id === updated.order_id ? { ...prev, order: updated } : prev,
-        );
-      } catch {
-        clearInterval(id);
-      }
-    }, 5000);
-    return () => clearInterval(id);
+    const stream = new EventSource('/api/orders/stream?id=' + encodeURIComponent(order.order_id));
+    stream.onmessage = (event) => {
+      const updated: Order = JSON.parse(event.data);
+      if (updated.order_id !== order.order_id || updated.status === order.status) return;
+      setSession(prev => prev?.order && prev.order.order_id === updated.order_id ?
+        { ...prev, order: updated } : prev);
+      if (['DELIVERED', 'CANCELLED'].includes(updated.status)) stream.close();
+    };
+    return () => stream.close();
   }, [order?.order_id, order?.status]);
-  async function send(text: string) {
+  async function send(text: string, label = text) {
     if (!text.trim() || busy || !session) return;
     setBusy(true);
     setDraft('');
     setError('');
     setMobile(false);
-    const before = [...messages, { mine: true, text }];
+    const confirmation_id = messages.at(-1)?.confirmation_id;
+    const before = [...messages, { mine: true, text: label }];
     const reply: Entry = { text: '', trace: [] };
     setMessages([...before, reply]);
     try {
-      const response = await api('chat', { message: text });
+      const response = await api('chat', { message: text, confirmation_id });
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
       let partial = '';
       for (;;) {
@@ -138,6 +155,8 @@ export default function Home() {
           if (event.state) {
             setSession(event.state);
             reply.review = event.kind === 'review';
+            reply.confirmation_id = event.confirmation_id;
+            reply.choices = event.choices;
           }
         }
         setMessages([...before, { ...reply }]);
@@ -170,6 +189,8 @@ export default function Home() {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const p = {
+      lat: data.get('lat') ? Number(data.get('lat')) : undefined,
+      lng: data.get('lng') ? Number(data.get('lng')) : undefined,
       city: data.get('city'),
       address: data.get('address'),
       diet: data.get('diet'),
@@ -252,7 +273,7 @@ export default function Home() {
                 </h1>
                 <p>Tell me your tastes, budget or delivery time.</p>
                 <div className="ideas">
-                  {ideas.map(([emoji, name, desc, prompt]) => (
+                  {[ideas[0], timely, ideas[2], ideas[3]].map(([emoji, name, desc, prompt]) => (
                     <button key={name} disabled={!session || busy} onClick={() => send(prompt)}>
                       <i>{emoji}</i>
                       <div>
@@ -262,6 +283,13 @@ export default function Home() {
                       <ArrowUpRight size={16} />
                     </button>
                   ))}
+                </div>
+                <div className="discover">
+                  <button disabled={!session || busy} onClick={() => send('Show me the fastest options')}>
+                    Browse nearby dishes <ArrowUpRight size={15} />
+                  </button>
+                  {order && order.status !== 'CANCELLED' &&
+                    <button disabled={busy} onClick={() => send('My usual')}>Order my usual</button>}
                 </div>
               </div>
             ) : (
@@ -283,6 +311,17 @@ export default function Home() {
                       </details>
                     )}
                     {m.text || 'Checking…'}
+                    {!!m.choices?.length && (
+                      <div className="matches">
+                        {m.choices.map(item => (
+                          <button key={item.id} disabled={busy || i !== messages.length - 1}
+                            onClick={() => send('Pick ' + item.id, 'Add ' + item.name)}>
+                            <span><strong>{item.name}</strong><small>{item.restaurant} · {item.eta} min</small></span>
+                            <b>₹{item.price}</b><Plus size={16} />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {m.review && i === messages.length - 1 && (
                       <div className="actions">
                         <button disabled={busy} onClick={() => send('Yes')}>
@@ -299,6 +338,14 @@ export default function Home() {
               </div>
             )}
           </div>
+          {order && (
+            <div className="order-update" role="status">
+              <Clock3 size={15} />
+              <span>Order #{order.order_id.slice(0, 6)} · {order.status.replaceAll('_',' ').toLowerCase()}</span>
+              {order.status === 'DELIVERED' && !count &&
+                <button disabled={busy} onClick={() => send('My usual')}>Reorder</button>}
+            </div>
+          )}
           <div className="composer">
             {error && !modal && <p role="alert">{error}</p>}
             <form
@@ -319,7 +366,7 @@ export default function Home() {
               </button>
             </form>
             <small>
-              <ShieldCheck size={14} /> You always review your cart before ordering.
+              <ShieldCheck size={14} /> Simulated orders · {session?.aiEnabled ? 'Chat uses an external AI planner' : 'Review before ordering'}
             </small>
           </div>
         </section>
@@ -328,10 +375,11 @@ export default function Home() {
             <ShoppingBag size={21} />
             <h2>Your cart</h2>
             <span>{count}</span>
-            <button className="mobile" onClick={() => setMobile(false)}>
+            <button className="mobile" aria-label="Close cart" onClick={() => setMobile(false)}>
               <X />
             </button>
           </div>
+          {error && mobile && <p role="alert">{error}</p>}
           {!lines.length ? (
             <div className="empty">
               <div className="bag">
@@ -350,7 +398,8 @@ export default function Home() {
                 <div key={x.id} className="line">
                   <div>
                     {x.name}
-                    <small>₹{x.price} each</small>
+                    <small>₹{x.price} each · Spice {x.spice_level}/5</small>
+                    <small>{x.allergens.length ? 'Contains ' + x.allergens.join(', ').replaceAll('_', ' ') : 'No listed allergens'}</small>
                   </div>
                   <div className="step">
                     <button
@@ -413,7 +462,7 @@ export default function Home() {
             onClick={(e) => e.stopPropagation()}
             onSubmit={save}
           >
-            <button type="button" className="close" onClick={() => changeModal('')}>
+            <button type="button" aria-label="Close" className="close" onClick={() => changeModal('')}>
               <X />
             </button>
             <h2>
@@ -459,6 +508,10 @@ export default function Home() {
                     placeholder="Street, neighbourhood"
                   />
                 </label>
+                <div className="coords">
+                  <label>Latitude (optional)<input type="number" step="any" name="lat" min="-90" max="90" defaultValue={profile.lat} /></label>
+                  <label>Longitude (optional)<input type="number" step="any" name="lng" min="-180" max="180" defaultValue={profile.lng} /></label>
+                </div>
                 <label>
                   Diet
                   <select name="diet" defaultValue={profile.diet}>
@@ -494,7 +547,7 @@ export default function Home() {
                     </label>
                   ))}
                 </fieldset>
-                <small>Saving starts a fresh cart. Estimates use the city centre.</small>
+                <small>Saving starts a fresh cart. Enter both coordinates for a precise location, or leave them blank to use the city centre.</small>
               </>
             )}
             {error && <p role="alert">{error}</p>}

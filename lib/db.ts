@@ -14,6 +14,20 @@ function db() {
   return connection;
 }
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+export function checkStorage() {
+  return db().prepare('SELECT 1 FROM users LIMIT 1').get() !== null;
+}
+
+// Guest profiles and test tokens have a bounded lifetime. Registered users keep order history.
+let lastSweep = 0;
+function sweep() {
+  const now = Date.now();
+  if (now - lastSweep < 3600000) return;
+  db().prepare('DELETE FROM sessions WHERE expires <= ?').run(now);
+  db().exec('DELETE FROM users WHERE email IS NULL AND id NOT IN (SELECT user_id FROM sessions)');
+  lastSweep = now;
+}
+
 function session(id: number | bigint) {
   const token = randomBytes(32).toString('hex');
   db()
@@ -22,6 +36,7 @@ function session(id: number | bigint) {
   return token;
 }
 export function register(profile: Profile, email?: string, password?: string) {
+  sweep();
   const salt = randomBytes(16).toString('hex');
   const hash = password ? salt + ':' + scryptSync(password, salt, 64).toString('hex') : null;
   const r = db()

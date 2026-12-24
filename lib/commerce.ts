@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { allowed, catalog, restaurant, dish, travel, type Profile } from './catalog.ts';
+import { allergies, allowed, catalog, restaurant, dish, travel, type Profile } from './catalog.ts';
 
 export class RuleError extends Error {}
 export const filters = z
@@ -9,7 +9,9 @@ export const filters = z
     cuisine: z.string().max(60).optional(),
     veg: z.boolean().optional(),
     jain: z.boolean().optional(),
-    exclude_allergens: z.array(z.string()).optional(),
+    exclude_allergens: z.array(z.string()).max(20).optional(),
+    restaurant_id: z.string().optional(),
+    diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
     max_price: z.number().nonnegative().optional(),
     min_rating: z.number().min(0).max(5).optional(),
     max_eta: z.number().positive().optional(),
@@ -42,6 +44,7 @@ export type State = {
   preview?: z.infer<typeof receipt>;
   pending?: string;
   limits?: Filters;
+  suggestions?: { ids: string[]; limits: Filters; quantity: number };
 };
 export const empty = (): Cart => ({ items: [], total: 0, eta_minutes: 0 });
 export function fresh(profile: Profile): State {
@@ -54,6 +57,7 @@ export function current(o: Order, now = Date.now()): Order {
 export function invalidate(s: State) {
   delete s.preview;
   delete s.pending;
+  delete s.suggestions;
 }
 function menu(s: State, id: string, f: Filters = {}) {
   const { restaurants, dishes } = catalog(),
@@ -61,15 +65,16 @@ function menu(s: State, id: string, f: Filters = {}) {
   const r = restaurants.find((x) => x.id === id && x.city === p.city);
   if (!r) throw new RuleError('Restaurant unavailable in ' + p.city + '.');
   const mins = travel(r, p);
-  const q = f.query?.toLowerCase() ?? '';
+  const q = f.query?.trim().toLowerCase() ?? '';
+  const excluded = allergies.parse(f.exclude_allergens ?? []);
   const items = dishes
     .filter(
       (d) =>
         d.restaurant_id === id &&
         allowed(d, p) &&
         allowed(d, {
-          diet: f.jain ? 'jain' : f.veg ? 'veg' : 'nonveg',
-          allergens: f.exclude_allergens ?? [],
+          diet: f.jain ? 'jain' : f.veg ? 'veg' : f.diet ?? 'nonveg',
+          allergens: excluded,
         }) &&
         d.price <= Math.min(f.max_price ?? Infinity, p.budget) &&
         d.prep_minutes + mins <= (f.max_eta ?? Infinity) &&
@@ -92,6 +97,13 @@ function checked(s: State, lines: Cart['items']): Cart {
     return { ...match, quantity };
   });
   const total = items.reduce((sum, x) => sum + x.price * x.quantity, 0);
+  if (s.limits && items.some(item =>
+    !allowed(item, { diet: s.limits?.jain ? 'jain' : s.limits?.veg ? 'veg' : 'nonveg',
+      allergens: s.limits?.exclude_allergens ?? [] }) ||
+      item.eta_minutes > (s.limits?.max_eta ?? Infinity)))
+    throw new RuleError('That change conflicts with the dietary or delivery limits in this cart.');
+  if (total > (s.limits?.max_price ?? Infinity))
+    throw new RuleError('That would exceed the spending limit you gave me for this cart.');
   if (total > s.profile.budget)
     throw new RuleError(
       'This exceeds your ₹' + s.profile.budget + ' budget. Adjust your preferences first.',
@@ -127,6 +139,7 @@ export const tools = {
         .restaurants.filter(
           (r) =>
             r.is_open &&
+            (!f.restaurant_id || r.id === f.restaurant_id) &&
             r.city === s.profile.city &&
             r.rating >= (f.min_rating ?? 0) &&
             r.cuisine.toLowerCase().includes(f.cuisine?.toLowerCase() ?? ''),
@@ -156,6 +169,8 @@ export const tools = {
     cart,
     (s, a) => {
       const d = catalog().dishes.find((x) => x.id === a.dish_id);
+      if (!a.quantity && (a.mode !== 'set' || a.replace_id))
+        throw new RuleError('To remove a dish, set its quantity to zero.');
       if (!d || (a.restaurant_id && a.restaurant_id !== d.restaurant_id))
         throw new RuleError('Dish not found.');
       const old = s.cart.items.find((x) => x.id === d.id);
@@ -195,7 +210,7 @@ export const tools = {
       if (!p || p.confirmation_id !== a.confirmation_id || p.expires_at <= Date.now())
         throw new RuleError('Preview expired or changed. Review your cart again.');
       const c = checked(s, s.cart.items);
-      if (JSON.stringify(c) !== JSON.stringify(s.cart) || c.total !== p.total)
+      if (JSON.stringify(c.items) !== JSON.stringify(p.items) || c.total !== p.total || c.eta_minutes !== p.eta_minutes)
         throw new RuleError('Cart changed. Preview again.');
       if (p.extra_confirmation) {
         s.preview = { ...p, confirmation_id: randomUUID(), extra_confirmation: false };

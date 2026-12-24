@@ -10,6 +10,8 @@ import {
   type ToolName,
 } from '../../../lib/commerce.ts';
 import { register, login, logout, change, read, Unauthorized } from '../../../lib/db.ts';
+import { allowedOrigin, throttled, rejectBurst } from '../../../lib/http.ts';
+import { planSearch } from '../../../lib/planner.ts';
 import { respond } from '../../../lib/genie.ts';
 
 const credentials = z.object({
@@ -17,13 +19,13 @@ const credentials = z.object({
   password: z.string().min(8).max(128),
 });
 function snapshot(s: State) {
-  return { profile: s.profile, cart: s.cart, order: s.orders[0] ? current(s.orders[0]) : null, cities };
+  return { aiEnabled: !!process.env.GENIE_API_KEY, profile: s.profile, cart: s.cart, order: s.orders[0] ? current(s.orders[0]) : null, cities };
 }
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 function session(token: string, request: Request) {
   const response = json(token ? snapshot(read(token)) : { ok: true });
-  const secure = (process.env.APP_ORIGIN || request.url).startsWith('https:') ? '; Secure' : '';
+  const secure = process.env.RAILWAY_PUBLIC_DOMAIN || (process.env.APP_ORIGIN || request.url).startsWith('https:') ? '; Secure' : '';
   response.headers.set(
     'Set-Cookie',
     'genie=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + (token ? 86400 : 0) + secure,
@@ -33,8 +35,7 @@ function session(token: string, request: Request) {
 async function action(request: Request) {
   const url = new URL(request.url),
     path = url.pathname.slice(5);
-  const origin = request.headers.get('origin');
-  if (origin && origin !== url.origin && origin !== process.env.APP_ORIGIN)
+  if (!allowedOrigin(request))
     return json({ error: 'Invalid origin' }, 403);
   const token =
     request.headers.get('authorization')?.replace(/^Bearer /i, '') ||
@@ -45,7 +46,8 @@ async function action(request: Request) {
       return path === 'session' ? json(snapshot(read(token))) : json({ error: 'Not found' }, 404);
     if (!request.headers.get('content-type')?.includes('application/json'))
       return json({ error: 'JSON required' }, 415);
-    const body = await request.json();
+    if (['signup','login','guest'].includes(path) && throttled(request, 'account', 90)) return rejectBurst();
+    const body = z.record(z.string(), z.unknown()).parse(await request.json());
     if (path === 'signup' || path === 'login') {
       const { email, password } = credentials.parse(body);
       return session(
@@ -81,15 +83,22 @@ async function action(request: Request) {
     }
     if (path === 'chat') {
       const message = z.string().trim().min(1).max(500).parse(body.message);
-      const { reply, state } = change(token, (s) => ({
-        reply: respond(s, message),
-        state: snapshot(s),
-      }));
+      read(token);
+      if (throttled(request, 'chat', 180)) return rejectBurst();
+      const suggestion = await planSearch(message, request.signal);
+      const { reply, state, confirmation_id } = change(token, (s) => {
+        // A yes from an old tab must never approve a different preview.
+        if (s.pending && body.confirmation_id !== s.pending &&
+            /^(yes|yes please|confirm|ha|han|haan|haan ji|haan kar do)[.!]?$/i.test(message))
+          throw new RuleError('That preview changed. Review your cart again.');
+        const reply = respond(s, message, suggestion);
+        return { reply, state: snapshot(s), confirmation_id: s.pending };
+      });
       const encoder = new TextEncoder();
       const events = [
         ...reply.trace.map((tool) => ({ tool })),
         ...reply.text.split(/(?<= )/).map((delta) => ({ delta })),
-        { state, kind: reply.kind },
+        { state, kind: reply.kind, choices: reply.choices, confirmation_id, planner: suggestion ? "model" : "local" },
       ];
       return new Response(
         new ReadableStream({

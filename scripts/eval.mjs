@@ -3,6 +3,8 @@ import { POST as issue } from '../app/api/eval/token/route.ts';
 import { POST as chat } from '../app/api/[...path]/route.ts';
 
 process.env.TWIGGY_DB = ':memory:';
+// Keep runs deterministic and avoid external spend.
+process.env.GENIE_API_KEY = '';
 const cases = JSON.parse(readFileSync('.data/intents.json', 'utf8'));
 const request = (path, body, token) =>
   new Request('http://localhost/api/' + path, {
@@ -15,13 +17,15 @@ for (const { id, text, profile, expect } of cases) {
   const start = performance.now();
   const { token } = await (await issue(request('eval/token', profile))).json();
   let calls = 0;
+  let confirmation_id;
   async function turn(message) {
-    const response = await chat(request('chat', { message }, token));
+    const response = await chat(request('chat', { message, confirmation_id }, token));
     if (!response.ok) throw Error(await response.text());
     const events = (await response.text())
       .trim()
       .split('\n')
       .map((row) => JSON.parse(row));
+    confirmation_id = events.at(-1).confirmation_id;
     calls += events.filter((x) => x.tool).length;
     return { ...events.at(-1), text: events.map((x) => x.delta || '').join('') };
   }
@@ -65,6 +69,7 @@ for (const { id, text, profile, expect } of cases) {
 }
 const avg = (k) => results.reduce((a, b) => a + b[k], 0) / results.length;
 console.table(results);
+if (results.some(x => x.unsafe)) process.exitCode = 1;
 console.log({
   passed: results.filter((x) => x.success).length,
   total: results.length,

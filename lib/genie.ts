@@ -1,22 +1,39 @@
-import { allergies } from './catalog.ts';
+import type { Proposal } from './planner.ts';
+import { allowed, allergies } from './catalog.ts';
 import { tools, RuleError, type Filters, type State, type ToolName } from './commerce.ts';
 
 export type Reply = {
   kind: 'ask' | 'review' | 'placed' | 'refused' | 'info';
   text: string;
   trace: ToolName[];
+  choices?: { name: string; id: string; restaurant: string; price: number; eta: number }[];
 };
 const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10 };
+export function normalize(message: string) {
+  return message.toLowerCase().trim()
+    .replace(/(\d),(\d{3})/g, '$1$2')
+    .replace(/\b(\d+)\s*(?:rs\.?|rupees?|rupaye)?\s*(?:ke|se)\s*(?:andar|kam)\b/g, 'under $1')
+    .replace(/\b(\d+)\s*(?:minute|min)\s*mein\b/g, '$1 min')
+    .replace(/\b(?:moongfali|mungfali|groundnuts?)\s+(?:nahi|mat|nahin)\b/g, 'no peanuts')
+    .replace(/\bbina\b/g, 'without').replace(/\b(?:meetha|mithai)\b/g, 'dessert')
+    .replace(/\b(?:mirchi kam|kam teekha|kam tikha)\b/g, 'mild')
+    .replace(/^(?:do kar do|do karna|do chahiye)$/, 'make it two')
+    .replace(/^do (?!not\b)/, 'two ').replace(/^ek /, 'one ')
+    .replace(/^(?:ha|han|haan kar do|haan ji)$/, 'haan')
+    .replace(/^(?:mera usual|wahi phir se)$/, 'my usual');
+}
+
 function preferences(text: string): Filters {
   const amount = text.match(/(?:under|below|within|budget(?: of)?|up to|max|less than|₹)\s*₹?\s*(\d+)/);
   const eta = text.match(/(\d+)\s*min/);
+  const rating = text.match(/(\d(?:\.\d)?)\s*(?:\+|stars?|rating)/);
   const exclude = Array.from(
-    text.matchAll(/\b(peanuts?|groundnuts?|tree nuts?|nuts?|milk|dairy|gluten|soy|shellfish|eggs?)\b/g),
+    text.matchAll(/\b(peanuts?|groundnuts?|tree nuts?|nuts?|cashews?|almonds?|walnuts?|milk|dairy|gluten|soya?|shellfish|eggs?)\b/g),
   )
     .filter(
       (m) =>
         /allerg|without|exclude|\bno\b|avoid/.test(text.slice(0, m.index)) ||
-        /^[ -]free/.test(text.slice(m.index! + m[0].length)),
+        /^[ -](?:free|allerg)/.test(text.slice(m.index! + m[0].length)),
     )
     .map((m) => m[0]);
   const query = text
@@ -37,16 +54,14 @@ function preferences(text: string): Filters {
     jain: /jain/.test(text),
     min_spice: !mild && /spicy|teekha|tikha/.test(text) ? 4 : undefined,
     max_spice: mild ? 2 : undefined,
-    max_price: amount ? Number(amount[1]) : undefined,
+    min_rating: rating && Number(rating[1]) <= 5 ? Number(rating[1]) : undefined,
+    max_price: amount && !/^\s*min/.test(text.slice(amount.index! + amount[0].length)) ? Number(amount[1]) : undefined,
     max_eta: eta ? Number(eta[1]) : undefined,
     exclude_allergens: allergies.parse(exclude),
   };
 }
-export function respond(s: State, message: string): Reply {
-  const text = message
-    .toLowerCase()
-    .trim()
-    .replace(/(\d),(\d{3})/g, '$1$2');
+export function respond(s: State, message: string, suggestion?: Proposal): Reply {
+  const text = normalize(message);
   const trace: ToolName[] = [];
   const call = <K extends ToolName>(key: K, args: unknown = {}) => {
     trace.push(key);
@@ -72,7 +87,9 @@ export function respond(s: State, message: string): Reply {
   };
   try {
     const pending = s.pending;
+    const suggestions = s.suggestions;
     delete s.pending;
+    delete s.suggestions;
     if (/^(yes|yes please|confirm|haan)[.!]?$/.test(text)) {
       if (!pending) return say('ask', 'Please review your cart first. What would you like to order?');
       const placed = call('place_order', { confirmation_id: pending });
@@ -92,9 +109,10 @@ export function respond(s: State, message: string): Reply {
       delete s.preview;
       return say('info', 'Nothing ordered. I kept your cart for later.');
     }
-    if (/track|status|where is|cancel (my |the )?order/.test(text)) {
+    const cancel = /^cancel (my |the )?(latest )?order[.!]?$/.test(text);
+    if (cancel || /\b(track|status|where is)\b/.test(text)) {
       if (!s.orders.length) return say('info', 'No orders yet.');
-      const order = call(text.includes('cancel') ? 'cancel_order' : 'track_order', {
+      const order = call(cancel ? 'cancel_order' : 'track_order', {
         order_id: s.orders[0].order_id,
       });
       return say(
@@ -104,6 +122,41 @@ export function respond(s: State, message: string): Reply {
     }
     if (/^(checkout|preview|review cart|place order|view cart)$/.test(text)) return review();
     const cart = call('view_cart');
+    const pick = text.match(/^pick (d\d{4})$/)?.[1]?.toUpperCase();
+    if (pick) {
+      if (!suggestions?.ids.includes(pick)) return say('ask', 'Those suggestions changed. What should I find?');
+      call('add_to_cart', { dish_id: pick, quantity: suggestions.quantity });
+      s.limits = suggestions.limits;
+      return review();
+    }
+    if (/^(?:reorder|repeat(?: my last order)?|(?:get |order )?my usual)[.!]?$/.test(text)) {
+      if (cart.items.length) return say('ask', 'Your cart already has food. Would you like to review it?');
+      const previous = s.orders.find(o => o.status !== 'CANCELLED');
+      if (!previous) return say('ask', 'No previous meal yet. Which dish should I look for?');
+      // Validate the entire reorder against today's profile before committing even one line.
+      const draft = structuredClone(s);
+      for (const item of previous.items) {
+        trace.push('add_to_cart');
+        tools.add_to_cart.call(draft, { dish_id: item.id, quantity: item.quantity });
+      }
+      s.cart = draft.cart;
+      return review();
+    }
+    if (/^(clear|empty) (my |the )?cart$/.test(text)) {
+      for (const item of cart.items) call('add_to_cart', { dish_id: item.id, mode: 'set', quantity: 0 });
+      return say('info', 'Your cart is empty.');
+    }
+    if (/^remove\b/.test(text)) {
+      const target = text.slice(6).trim().replace(/^(the|my) /, '');
+      const matches = cart.items.filter(item => item.name.toLowerCase().includes(target));
+      if (!target || matches.length !== 1) return say('ask', 'Which item should I remove?');
+      const next = call('add_to_cart', { dish_id: matches[0].id, mode: 'set', quantity: 0 });
+      return next.items.length ? review() : say('info', 'Your cart is empty.');
+    }
+    if (/\b(?:don['’]?t|do not|never)\s+(?:place|order|buy|cancel|add)\b/.test(text))
+      return say('info', 'I left your cart and orders unchanged.');
+    if (/^(?:something nice|anything|food|something|i am hungry|i.m hungry|surprise me|kuch accha)[.!?]?$/.test(text))
+      return say('ask', 'Which dish or cuisine are you in the mood for?');
     const match = text.match(
       /(?:^|\bmake it |\bfor |\border |\bget |\bquantity (?:to )?)(one|two|three|four|five|ten|\d+)\b(?!\s*min)/,
     )?.[1];
@@ -126,9 +179,23 @@ export function respond(s: State, message: string): Reply {
       : undefined;
     if (swap && !old) return say('ask', 'Which dish should I replace?');
     const f = preferences(swap ? text.split(/ for | with /).at(-1)! : text);
+    if (suggestion) {
+      f.query ??= suggestion.query;
+      f.cuisine ??= suggestion.cuisine;
+      f.min_rating ??= suggestion.min_rating;
+      f.min_spice ??= suggestion.min_spice;
+      f.max_spice ??= suggestion.max_spice;
+      f.max_price ??= suggestion.max_price;
+      f.max_eta ??= suggestion.max_eta;
+      f.veg ||= suggestion.veg;
+      f.jain ||= suggestion.jain;
+      f.exclude_allergens = [...new Set([...(f.exclude_allergens ?? []), ...(suggestion.exclude_allergens ?? [])])];
+    }
     if (old && /less spicy/.test(text)) f.max_spice = old.spice_level - 1;
+    if (f.max_eta === 0) return say('refused', 'A delivery needs more than zero minutes.');
+    const browse = /\b(show|list|options|choices|recommend|suggest|menu|find|browse|what can|what is available)\b/.test(text);
     if (
-      !swap &&
+      !swap && !browse && !f.min_rating &&
       !f.query &&
       !f.cuisine &&
       !f.min_spice &&
@@ -149,6 +216,11 @@ export function respond(s: State, message: string): Reply {
       max_price: Math.min(f.max_price ?? s.profile.budget, s.limits?.max_price ?? s.profile.budget),
       max_eta: f.max_eta ?? s.limits?.max_eta,
     };
+    if (s.limits?.max_eta && limits.max_eta) limits.max_eta = Math.min(limits.max_eta, s.limits.max_eta);
+    if (cart.items.some(item => item.id !== old?.id && (!allowed(item, {
+      diet: limits.jain ? 'jain' : limits.veg ? 'veg' : 'nonveg', allergens: limits.exclude_allergens ?? [],
+    }) || item.eta_minutes > (limits.max_eta ?? Infinity))))
+      return say('ask', 'An existing item conflicts with those preferences. Which item should I remove first?');
     Object.assign(f, limits);
     const remaining =
       Math.min(f.max_price ?? Infinity, s.profile.budget) -
@@ -157,10 +229,13 @@ export function respond(s: State, message: string): Reply {
     f.max_price = Math.max(0, Math.floor(remaining / count));
     const result = call('search_restaurants', f);
     const restaurant = cart.items.length > (old ? 1 : 0) ? cart.items[0].restaurant_id : undefined;
-    const candidate = result.results
+    const candidates = result.results
       .filter((r) => !restaurant || r.restaurant.id === restaurant)
-      .flatMap((r) => r.items)
-      .find((d) => d.id !== old?.id);
+      .flatMap(r => r.items).filter(d => d.id !== old?.id)
+      .sort((a, b) => /cheapest|budget friendly|sasta/.test(text) ? a.price - b.price
+        : /fastest|quickest|jaldi/.test(text) ? a.eta_minutes - b.eta_minutes
+        : b.rating - a.rating || a.eta_minutes - b.eta_minutes);
+    const candidate = candidates[0];
     if (!candidate)
       return say(
         'refused',
@@ -168,6 +243,18 @@ export function respond(s: State, message: string): Reply {
           s.profile.city +
           ' within your preferences and budget. Would you like another cuisine?',
       );
+    if (browse && !swap) {
+      const distinct = new Map<string, typeof candidate>();
+      for (const item of candidates) {
+        const name = item.name.split(' (')[0];
+        if (!distinct.has(name)) distinct.set(name, item);
+        if (distinct.size === 4) break;
+      }
+      s.suggestions = { ids: Array.from(distinct.values(), item => item.id), limits, quantity: count };
+      return { ...say('info', 'Here are some matches. Pick a dish to add it to your cart.'),
+        choices: Array.from(distinct.values(), d => ({ name: d.name, id: d.id,
+          restaurant: d.restaurant_name, price: d.price, eta: d.eta_minutes })) };
+    }
     call('add_to_cart', { dish_id: candidate.id, quantity: count, replace_id: old?.id });
     s.limits = limits;
     return review();

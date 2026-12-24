@@ -576,3 +576,45 @@ input {
     font-size: 30px;
   }
 }
+
+.discover, .order-update, .coords {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.discover {
+  margin-top: 22px;
+  color: #b33b14;
+  font-weight: 600;
+  font-size: 14px;
+}
+.coords label { min-width: 0; flex: 1 }
+.matches { display: grid; gap: 8px; margin-top: 12px; }
+.matches button {
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  gap: 14px;
+}
+.matches button:hover:not(:disabled) { border-color: var(--orange); }
+.matches span { flex: 1; }
+.matches button:disabled { opacity: .65; }
+.order-update {
+  font-size: 13px;
+  padding: 8px 12px;
+  background: #ecf7ed;
+  color: #215838;
+  font-weight: 600;
+}
+.order-update button { text-decoration: underline; }
+.sheet input[type='number'] { min-width: 0; }
+.line > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+@media(max-width: 510px) {
+  .discover { gap: 12px; font-size: 13px; }
+  .matches button { gap: 6px; }
+  .matches small { font-size: 11px; }
+  .composer input { width: 0; }
+  .coords label { font-size: 12px; }
+}
