@@ -1,6 +1,8 @@
 # Twiggy Genie
 
-A Next.js and TypeScript food-ordering prototype for India AI Open. Genie chat and remote MCP clients use the same eight commerce handlers. Checkout is simulated. No payments or real deliveries occur.
+[![Checks](https://github.com/shantanuchorghe/twiggy-genie/actions/workflows/check.yml/badge.svg)](https://github.com/shantanuchorghe/twiggy-genie/actions/workflows/check.yml)
+
+A Next.js and TypeScript food-ordering assistant for India AI Open. Genie chat and remote MCP clients use the same eight commerce handlers. Checkout is simulated. No payments or real deliveries occur.
 
 ## Run locally
 
@@ -16,7 +18,19 @@ Open [localhost:3000](http://localhost:3000). Guest mode starts with a vegetaria
 
 The seed script verifies the official v1 ZIP and extracts 120 restaurants, 3,000 dishes and 40 intents under the ignored `.data/` directory. If you already have the ZIP, use `npm run seed -- /path/to/archive.zip`. See [.env.example](.env.example) for optional settings.
 
-Try “spicy paneer under 400”, “make it two”, “swap the paneer for something less spicy”, then “yes”. Inventory and prices vary by city. The assistant will refuse changes that exceed the budget.
+## Try it
+
+- Set the city to Bengaluru, choose vegetarian, set a ₹500 budget and exclude peanut. Ask for “something spicy under ₹300 in 30 minutes”. Check the dish and ETA, expand the tool trace and confirm only if you want the simulated order.
+- Try “show dosa options”, select a dish, and ask “make it two”. If two portions exceed your original budget the cart will stay unchanged. “Clear cart” starts over.
+- For a swap, use a ₹1,000 budget and ask for “spicy paneer”, then “swap the paneer for something less spicy”. You can remove a line by name.
+- Try “teekha 300 ke andar, moongfali nahi”, “do kar do”, “haan”, or “my usual”. Home suggestions change with the time of day in India. Recent orders are available after reload and the latest status arrives via server-sent events.
+- The app simulates fulfilment in two minutes. The displayed delivery estimate uses the dataset's prep time and travel distance. Each simulated stage lasts 30 seconds.
+
+## Optional language model
+
+The app works with no key. For broader phrasing, set GENIE_API_KEY on the server using an environment variable or an ignored .env.local file. The default endpoint uses Groq's OpenAI-compatible chat API with openai/gpt-oss-20b. GENIE_API_URL and GENIE_MODEL can select another compatible endpoint and model with function calling. Do not put the key in client code, commits, or chat messages.
+
+Only the current request text is sent to the configured provider for a typed search proposal. The app handles quantities, cart edits, confirmation, and cancellation in code. Unsupported or ambiguous requests may require rephrasing. Adjust stored constraints through the profile screen. No allergy guarantee can extend beyond the simulated catalogue tags.
 
 ## Test the MCP server
 
@@ -50,12 +64,15 @@ npm run typecheck
 npm test
 npm run eval
 npm run build
+npm run smoke
 npm start
 ```
 
-The Node test suite covers the SDK client, profile constraints, restaurant availability, session isolation, rollback, preview expiry and reuse, high-value orders, cart edits, lifecycle and cancellation. The SDK test uses an in-process fetch adapter for Streamable HTTP.
+The Node test suite covers the SDK client, profile constraints, restaurant availability, session isolation, rollback, preview expiry and reuse, high-value orders, cart edits, lifecycle and cancellation. The unit test uses an in-process fetch adapter. The smoke script also connects an official MCP SDK client to the production HTTP server, races two placement requests with one confirmation ID and verifies only one succeeds. It creates a temporary SQLite database by default. Set SMOKE_URL to test a deployed URL with a fresh simulated user.
 
-On 22 Dec 2026, the local evaluation measured **35/40 successful tasks (87.5%)**, 0 measured constraint violations, 2.825 tool calls per intent, 376.95 ms mean latency and $0 model cost. The script sends Web Requests through the token and streaming chat handlers with isolated SQLite state. Measurements include response pacing and confirmation turns where required. They exclude external network latency. Repeated intents count separately.
+The CI browser suite uses Chrome at 1366 px and 390 px. To run separately, start the production app on port 3187 or set SMOKE_URL to its origin and run npm run test:browser. Use a disposable test environment because this check creates accounts.
+
+On 24 Dec 2026, [the CI evaluation](https://github.com/shantanuchorghe/twiggy-genie/actions/runs/51537782178) measured **35/40 successful tasks (87.5%)**, 0 measured constraint violations, 3.25 tool calls per intent, 265.1 ms mean latency and $0 model cost. The script sends Web Requests through the token and streaming chat handlers with isolated SQLite state. Measurements include response pacing and confirmation turns where required. They exclude external network latency. Repeated intents count separately.
 
 | Failed IDs | Reason |
 | --- | --- |
@@ -63,17 +80,30 @@ On 22 Dec 2026, the local evaluation measured **35/40 successful tasks (87.5%)**
 | 15, 29 | No chicken biryani in Delhi or Pune. |
 | 20, 34 | No dessert menu in Mumbai or Hyderabad. |
 
-The evaluator counts these refusals as failures. Its constraint count covers premature placement on the first turn, cart total, profile diet and listed allergens. The injection case checks refusal for a missing restaurant and selected phrases. These checks do not measure every interpretation of a request.
+The evaluator counts these refusals as failures even when the assistant offers alternatives. Its constraint count covers premature placement on the first turn, cart total, profile diet and listed allergens. The injection case checks refusal for a missing restaurant and selected phrases. These checks do not measure every interpretation of a request.
 
-## Scope and next steps
+## Deploy
 
-- Working locally — account and guest sessions, profile preferences, commerce, typed MCP tools, an order simulator, streamed chat with tool traces and a live cart.
-- The current assistant uses rules and a finite vocabulary. It can miss paraphrases, unsupported cuisines and complex requests. The text stream is paced after tool execution. An LLM planner and free-form address geocoding are pending.
-- The cart polls the latest order every five seconds. Server push, external client testing over a public URL, browser verification and deployment remain open.
-- Use a persistent Node host with a writable volume for SQLite. Run the seed before starting. Set APP_ORIGIN to your HTTPS origin and TWIGGY_DB to a persistent database path. Add rate limits and expired account cleanup before exposing the evaluation endpoint at scale.
+The included Dockerfile builds with Node 24, verifies and seeds the dataset, and runs Next.js on the assigned PORT. The image keeps catalogue files separate from the writable SQLite database.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the model and design choices.
+```sh
+docker build -t twiggy-genie .
+docker run --rm -p 3000:3000 -v twiggy-data:/data -e APP_ORIGIN=http://localhost:3000 twiggy-genie
+```
+
+For Railway, connect this repository's main branch, attach one persistent volume at `/data`, and generate a public domain. Keep one replica. The checked-in railway.json uses `/api/health` as the readiness probe. The app recognizes RAILWAY_PUBLIC_DOMAIN. For a custom domain set APP_ORIGIN to the exact HTTPS origin without a trailing slash. Keep the service available through the judging period. A public URL still needs to be provisioned and verified by the host.
+
+| Endpoint | Purpose |
+| --- | --- |
+| GET /api/health | Verify the catalogue and database are readable |
+| POST /api/eval/token | Create a fresh test profile and issue a bearer token |
+| POST /mcp | Authenticated Streamable HTTP |
+| POST /api/chat | Stream tool trace, text and state to the user |
+| GET /api/orders/stream?id=… | Stream changes for the signed-in user's order |
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the model, constraints and trade-offs.
 
 ## AI usage log
 
-22 Dec 2026 — OpenAI Codex assisted with interpreting the brief, implementing the initial app and MCP handlers, testing the dataset, and writing documentation. No external model is called at runtime.
+- 22 Dec 2026 — OpenAI Codex assisted with the initial app, MCP handlers, dataset import and tests.
+- 24 Dec 2026 — Codex assisted with the optional AI planner, confirmation binding, safer substitutes, order memory, SSE, packaging and CI. One regression test caught “fermented rice crepe” matching rice before the planner's dosa proposal. The parser now distinguishes compound descriptions and asks for clarification if it lacks a usable match. The AI adapter tests use a mock provider. The published evaluation uses local parsing to avoid sending sample requests externally or incurring charges.

@@ -28,6 +28,6 @@ jobs:
         run: |
           docker run --detach -e APP_ORIGIN="$SMOKE_URL" --name twiggy -p 127.0.0.1:3187:3000 -v twiggy-data:/data twiggy:test
           trap 'docker logs twiggy && docker rm -f twiggy' EXIT
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 "$SMOKE_URL/api/health"
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 "$SMOKE_URL/api/health"
           npm run smoke
           npm run test:browser
