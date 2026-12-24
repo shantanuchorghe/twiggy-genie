@@ -4,6 +4,20 @@
 
 A Next.js and TypeScript food-ordering assistant for India AI Open. Genie chat and remote MCP clients use the same eight commerce handlers. Checkout is simulated. No payments or real deliveries occur.
 
+[Open Twiggy Genie](https://twiggy-genie-production-34c03bd8.up.railway.app) · [Service health](https://twiggy-genie-production-34c03bd8.up.railway.app/api/health) · [Live MCP checks](https://github.com/shantanuchorghe/twiggy-genie/actions/workflows/live.yml)
+
+## Judge the live app
+
+Open the app in a new browser session to start as a guest. Try “something spicy under ₹300”, review the cart, then confirm or decline. This Free service may take a moment to wake up.
+
+For an MCP client, issue a fresh profile token and use the returned token as a bearer credential on the Streamable HTTP endpoint `https://twiggy-genie-production-34c03bd8.up.railway.app/mcp`. Keep the token private. Each request to the token endpoint creates a separate user.
+
+```sh
+curl -fsS -X POST https://twiggy-genie-production-34c03bd8.up.railway.app/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
 ## Run locally
 
 Use Node.js 24 LTS and npm. Run from the repository root.
@@ -91,7 +105,7 @@ docker build -t twiggy-genie .
 docker run --rm -p 3000:3000 -v twiggy-data:/data -e APP_ORIGIN=http://localhost:3000 twiggy-genie
 ```
 
-For Railway, connect this repository's main branch, attach one persistent volume at `/data`, and generate a public domain. Keep one replica. The checked-in railway.json uses `/api/health` as the readiness probe. The app recognizes RAILWAY_PUBLIC_DOMAIN. For a custom domain set APP_ORIGIN to the exact HTTPS origin without a trailing slash. Keep the service available through the judging period. A public URL still needs to be provisioned and verified by the host.
+For Railway, connect this repository's main branch, attach one persistent volume at `/data`, and generate a public domain. Keep one replica. The checked-in railway.json uses `/api/health` as the readiness probe. The app recognizes RAILWAY_PUBLIC_DOMAIN. For a custom domain set APP_ORIGIN to the exact HTTPS origin without a trailing slash. Keep the service available through the judging period. The deployed service uses a 500 MB volume. Run the **Verify live Twiggy Genie** workflow manually after a deployment to check the HTTPS app and MCP endpoint with an isolated test profile.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -107,3 +121,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the model, constraints and trade-offs
 
 - 22 Dec 2026 — OpenAI Codex assisted with the initial app, MCP handlers, dataset import and tests.
 - 24 Dec 2026 — Codex assisted with the optional AI planner, confirmation binding, safer substitutes, order memory, SSE, packaging and CI. One regression test caught “fermented rice crepe” matching rice before the planner's dosa proposal. The parser now distinguishes compound descriptions and asks for clarification if it lacks a usable match. The AI adapter tests use a mock provider. The published evaluation uses local parsing to avoid sending sample requests externally or incurring charges.
+- 24 Dec 2026 — Codex assisted with Railway Free deployment, a public checkout check and a repeatable live MCP smoke test.
