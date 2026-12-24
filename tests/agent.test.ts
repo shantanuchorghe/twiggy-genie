@@ -29,6 +29,7 @@ test('the planner can constrain search but cannot place orders or forge a checko
     };
     const suggestion = await planSearch('fermented rice crepe', new AbortController().signal);
     assert.equal(suggestion?.query, 'dosa');
+    assert.equal(respond(fresh(profile), 'fermented rice crepe').kind, 'ask');
     const s = fresh(profile);
     assert.equal(respond(s, 'fermented rice crepe', suggestion).kind, 'review');
     assert.match(s.cart.items[0].name, /dosa/i);

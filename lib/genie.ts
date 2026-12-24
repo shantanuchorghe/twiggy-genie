@@ -36,7 +36,8 @@ function preferences(text: string): Filters {
         /^[ -](?:free|allerg)/.test(text.slice(m.index! + m[0].length)),
     )
     .map((m) => m[0]);
-  const query = text
+  // An ingredient inside a compound description is not a standalone dish request.
+  const query = text.replace(/\brice (?:crepes?|pancakes?|cakes?)\b/g, '')
     .match(
       /\b(?:paneer biryani|chicken biryani|egg biryani|egg fried rice|fried rice|prawn curry|butter chicken|masala dosa|pav bhaji|vada pav|dal makhani|chole bhature|pani puri|gulab jamun|chilli paneer|kadai paneer|paneer butter masala|paneer|chicken|biryani|dosa|idli|vada|upma|noodles|rice|brownie|salad|prawn|crab|fish|mutton|paratha|rasmalai|chaat|dabeli|khichdi|manchurian|rajma|pizza|burger|pasta)s?\b/,
     )?.[0]
@@ -236,14 +237,17 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
         : /fastest|quickest|jaldi/.test(text) ? a.eta_minutes - b.eta_minutes
         : b.rating - a.rating || a.eta_minutes - b.eta_minutes);
     const candidate = candidates[0];
-    if (!candidate)
-      return say(
-        'refused',
-        'I couldn’t find a match in ' +
-          s.profile.city +
-          ' within your preferences and budget. Would you like another cuisine?',
-      );
-    if (browse && !swap) {
+    if (!candidate && !swap && (f.query || f.cuisine) && f.max_price > 0) {
+      // Offer other dishes, but keep price, diet, allergens, quantity, rating and ETA unchanged.
+      const alternatives = call('search_restaurants', { ...f, query: undefined, cuisine: undefined });
+      candidates.push(...alternatives.results
+        .filter(r => !restaurant || r.restaurant.id === restaurant)
+        .flatMap(r => r.items.slice(0, 2)));
+    }
+    if (!candidates.length)
+      return say('refused', 'No match in ' + s.profile.city +
+        ' within your preferences and budget. Would you like another cuisine?');
+    if ((!candidate || browse) && !swap) {
       const distinct = new Map<string, typeof candidate>();
       for (const item of candidates) {
         const name = item.name.split(' (')[0];
@@ -251,9 +255,10 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
         if (distinct.size === 4) break;
       }
       s.suggestions = { ids: Array.from(distinct.values(), item => item.id), limits, quantity: count };
-      return { ...say('info', 'Here are some matches. Pick a dish to add it to your cart.'),
+      const lead = candidate ? 'Here are some matches.' : 'No exact match in ' + s.profile.city + '. These alternatives fit your limits.';
+      return { ...say(candidate ? 'info' : 'refused', lead + ' Select a dish for ' + count + (count === 1 ? ' portion.' : ' portions.')) ,
         choices: Array.from(distinct.values(), d => ({ name: d.name, id: d.id,
-          restaurant: d.restaurant_name, price: d.price, eta: d.eta_minutes })) };
+          restaurant: d.restaurant_name, price: d.price * count, eta: d.eta_minutes })) };
     }
     call('add_to_cart', { dish_id: candidate.id, quantity: count, replace_id: old?.id });
     s.limits = limits;
