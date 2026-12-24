@@ -9,10 +9,10 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - run: npm install --no-fund --no-audit
@@ -20,5 +20,14 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run eval
-      - run: npm run build
-      - run: npm run smoke --if-present
+      - name: Build production container
+        run: docker build -t twiggy:test .
+      - name: Test production server over HTTP and in Chrome
+        env:
+          SMOKE_URL: http://127.0.0.1:3187
+        run: |
+          docker run --detach -e APP_ORIGIN="$SMOKE_URL" --name twiggy -p 127.0.0.1:3187:3000 -v twiggy-data:/data twiggy:test
+          trap 'docker logs twiggy && docker rm -f twiggy' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 "$SMOKE_URL/api/health"
+          npm run smoke
+          npm run test:browser
