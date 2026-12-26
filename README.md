@@ -42,9 +42,11 @@ The seed script verifies the official v1 ZIP and extracts 120 restaurants, 3,000
 
 ## Optional language model
 
-The app works with no key. For broader phrasing, set GENIE_API_KEY on the server using an environment variable or an ignored .env.local file. The default endpoint uses Groq's OpenAI-compatible chat API with openai/gpt-oss-20b. GENIE_API_URL and GENIE_MODEL can select another compatible endpoint and model with function calling. Do not put the key in client code, commits, or chat messages.
+The app works locally without keys. Set GEMINI_API_KEY and/or GROQ_API_KEY in Railway service variables or an ignored .env.local. Never share keys in chat or commit them. Gemini (gemini-3.5-flash-lite) runs first. On errors, timeouts or invalid tool calls, Groq (openai/gpt-oss-20b) gets the same message. Each gets three seconds when both are configured, otherwise one gets six seconds. Local parsing remains available if both fail.
 
-Only the current request text is sent to the configured provider for a typed search proposal. The app handles quantities, cart edits, confirmation, and cancellation in code. Unsupported or ambiguous requests may require rephrasing. Adjust stored constraints through the profile screen. No allergy guarantee can extend beyond the simulated catalogue tags.
+Override model IDs with GEMINI_MODEL or GROQ_MODEL. Legacy GENIE_API_KEY, GENIE_API_URL and GENIE_MODEL settings apply only when neither provider-specific key is set.
+
+Only the current request text is sent to each attempted provider for a typed search proposal. The app handles quantities, cart edits, confirmation, and cancellation in code. Unsupported or ambiguous requests may require rephrasing. Adjust stored constraints through the profile screen. No allergy guarantee can extend beyond the simulated catalogue tags.
 
 ## Test the MCP server
 

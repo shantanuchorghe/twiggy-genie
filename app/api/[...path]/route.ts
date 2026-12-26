@@ -11,7 +11,7 @@ import {
 } from '../../../lib/commerce.ts';
 import { register, login, logout, change, read, Unauthorized } from '../../../lib/db.ts';
 import { allowedOrigin, throttled, rejectBurst } from '../../../lib/http.ts';
-import { planSearch } from '../../../lib/planner.ts';
+import { aiEnabled, planSearch } from '../../../lib/planner.ts';
 import { respond } from '../../../lib/genie.ts';
 
 const credentials = z.object({
@@ -19,7 +19,7 @@ const credentials = z.object({
   password: z.string().min(8).max(128),
 });
 function snapshot(s: State) {
-  return { aiEnabled: !!process.env.GENIE_API_KEY, profile: s.profile, cart: s.cart, order: s.orders[0] ? current(s.orders[0]) : null, cities };
+  return { aiEnabled: aiEnabled(), profile: s.profile, cart: s.cart, order: s.orders[0] ? current(s.orders[0]) : null, cities };
 }
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });

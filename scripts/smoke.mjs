@@ -13,7 +13,7 @@ const dir = await mkdtemp(join(tmpdir(), 'twiggy-'));
 const server = remote ? null : spawn(process.execPath,
   ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3187'], {
     stdio: 'inherit',
-    env: { ...process.env, TWIGGY_DB: join(dir, 'smoke.sqlite'), GENIE_API_KEY: '' },
+    env: { ...process.env, TWIGGY_DB: join(dir, 'smoke.sqlite'), GEMINI_API_KEY: '', GROQ_API_KEY: '', GENIE_API_KEY: '' },
   });
 const client = new Client({ name: 'twiggy-live-test', version: '1.0' });
 async function post(path, body, token) {

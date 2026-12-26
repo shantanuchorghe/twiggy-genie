@@ -46,22 +46,56 @@ export function parseProposal(data: unknown): Proposal | undefined {
     const raw = envelope.data.choices[0].message.tool_calls[0].function.arguments;
     const parsed = proposal.safeParse(JSON.parse(raw));
     if (parsed.success) return parsed.data;
-  } catch { /* Incomplete tool arguments fall back to the local parser. */ }
+  } catch { /* Incomplete tool arguments are ignored. */ }
+}
+
+const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
+const groqModel = 'openai/gpt-oss-20b';
+
+function providers() {
+  const list = [];
+  const gemini = process.env.GEMINI_API_KEY?.trim();
+  const groq = process.env.GROQ_API_KEY?.trim();
+  if (gemini) list.push({
+    key: gemini, model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+  });
+  if (groq) list.push({ key: groq, model: process.env.GROQ_MODEL || groqModel, endpoint: groqUrl });
+  const legacy = process.env.GENIE_API_KEY?.trim();
+  if (!list.length && legacy) list.push({
+    key: legacy, model: process.env.GENIE_MODEL || groqModel,
+    endpoint: process.env.GENIE_API_URL || groqUrl,
+  });
+  return list;
+}
+
+export function aiEnabled() {
+  return providers().length > 0;
 }
 
 // The service receives only the current utterance. No catalogue, address, credentials,
 // previous messages or session metadata are included in the prompt.
 export async function planSearch(message: string, signal: AbortSignal): Promise<Proposal | undefined> {
-  const key = process.env.GENIE_API_KEY;
-  if (!key || /^(yes|no|confirm|haan|nahi|stop|review|checkout|track|cancel|make it|double|repeat|reorder|my usual|place order|view cart|preview|remove|clear|pick)\b/i.test(message)) return;
-  const endpoint = process.env.GENIE_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
+  if (/^(yes|no|confirm|haan|nahi|stop|review|checkout|track|cancel|make it|double|repeat|reorder|my usual|place order|view cart|preview|remove|clear|pick)\b/i.test(message)) return;
+  const configured = providers();
+  for (const provider of configured) {
+    if (signal.aborted) return;
+    const result = await requestProposal(provider, message, signal, 6000 / configured.length);
+    if (result && !signal.aborted) return result;
+  }
+}
+
+async function requestProposal(
+  { key, endpoint, model }: ReturnType<typeof providers>[number],
+  message: string, signal: AbortSignal, timeout: number,
+): Promise<Proposal | undefined> {
   try {
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error', cache: 'no-store',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: process.env.GENIE_MODEL || 'openai/gpt-oss-20b',
+        model,
         messages: [
           { role: 'system', content: 'Convert English or Hinglish food requests into one menu search. Never guess the dish for a vague request. Return empty arguments if ambiguous. Do not issue other actions. Use only explicit preferences.' },
           { role: 'user', content: message },

@@ -9,7 +9,7 @@ import { POST } from '../app/api/[...path]/route.ts';
 import { GET as stream } from '../app/api/orders/stream/route.ts';
 
 process.env.TWIGGY_DB = ':memory:';
-process.env.GENIE_API_KEY = '';
+process.env.GEMINI_API_KEY = process.env.GROQ_API_KEY = process.env.GENIE_API_KEY = '';
 const profile = profileSchema.parse({ city: 'Bengaluru', diet: 'veg', allergens: ['peanut'], budget: 500 });
 const proposal = (name: string, args: unknown) => ({
   choices: [{ message: { tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] } }],
