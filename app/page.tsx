@@ -14,7 +14,6 @@ import {
   Plus,
   UserRound,
   SlidersHorizontal,
-  Check,
   Clock3,
   RotateCcw,
   X,
@@ -23,13 +22,14 @@ import {
 } from 'lucide-react';
 import type { Cart, Order } from '../lib/commerce';
 import type { Profile } from '../lib/catalog';
+import type { ToolTrace } from '../lib/genie';
 
 type Session = { transcription: boolean; sharing: boolean; aiEnabled: boolean; cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
 type Entry = {
   speech?: string;
   mine?: boolean;
   text: string;
-  trace?: string[];
+  trace?: ToolTrace[];
   review?: boolean;
   confirmation_id?: string;
   choices?: { id: string; name: string; restaurant: string; price: number; eta: number }[];
@@ -190,7 +190,7 @@ export default function Home() {
         partial = rows.pop()!;
         for (const row of rows) {
           const event = JSON.parse(row);
-          if (event.tool) reply.trace = [...reply.trace!, event.tool];
+          if (event.tool) reply.trace = [...reply.trace!, { tool: event.tool, input: event.input, outcome: event.outcome }];
           if (event.delta) reply.text += event.delta;
           if (event.state) {
             setSession(event.state);
@@ -220,7 +220,7 @@ export default function Home() {
       setSession((prev) => prev && { ...prev, cart: c, sharing: !!c.items.length && prev.sharing });
       setMessages((prev) => [
         ...prev,
-        { speech: updatedCart, text: 'Cart updated. Review it before ordering.', trace: ['add_to_cart'] },
+        { speech: updatedCart, text: 'Cart updated. Review it before ordering.', trace: [{ tool: 'add_to_cart' }] },
       ]);
     } catch (e) {
       setError((e as Error).message);
@@ -352,11 +352,12 @@ export default function Home() {
                         <summary>
                           {m.trace.length} tool {m.trace.length === 1 ? 'call' : 'calls'}
                         </summary>
-                        {m.trace.map((name, j) => (
-                          <code key={j}>
-                            <Check size={13} />
-                            {name}
-                          </code>
+                        {m.trace.map(({ tool, input, outcome }, j) => (
+                          <div key={j}>
+                            <code>{tool}</code>
+                            {input && <div>{input}</div>}
+                            {outcome && <div>{outcome}</div>}
+                          </div>
                         ))}
                       </details>
                     )}

@@ -105,7 +105,7 @@ test('Hindi voice requests distinguish an unavailable dish from an unknown reque
   const s = fresh({ ...profile, city: 'Pune', allergens: [] });
   for (const message of ['मुझे एक पिज़्ज़ा खाना है।', 'मुझे एक पिज्जा चाहिए', 'एक पिज़्ज़ा']) {
     const reply = respond(s, message);
-    assert.ok(reply.trace.includes('search_restaurants'));
+    assert.ok(reply.trace.some(({ tool }) => tool === 'search_restaurants'));
     assert.match(reply.text, /pizza/i);
     assert.ok(reply.choices?.length);
     assert.equal(s.cart.items.length, 0);
@@ -129,7 +129,7 @@ test('Hindi and mixed-script vada pav requests search the menu before review', (
     respond(s, 'मुझे एक पिज़्ज़ा खाना है।');
     const reply = respond(s, message);
     assert.equal(reply.kind, 'review', message);
-    assert.ok(reply.trace.includes('search_restaurants'));
+    assert.ok(reply.trace.some(({ tool }) => tool === 'search_restaurants'));
     assert.match(s.cart.items[0].name, /vada pav/i);
     assert.equal(s.cart.items[0].quantity, 1);
     assert.equal(s.orders.length, 0);

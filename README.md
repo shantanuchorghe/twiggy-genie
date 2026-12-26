@@ -18,6 +18,8 @@ curl -fsS -X POST https://twiggy-genie-production-34c03bd8.up.railway.app/api/ev
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
+In MCP Inspector, select Streamable HTTP and set the Authorization header to `Bearer <token>`. Connect, open Tools, and run `view_cart`. On 26 Dec 2026, the official Inspector CLI successfully discovered the eight production tools and returned an empty cart for a fresh profile.
+
 ## Bonus demo
 
 - **Voice** — Set GEMINI_API_KEY on the server for both speech directions. On HTTPS or localhost, tap the mic, speak, then tap Stop. After 15 seconds recording stops automatically. The server sends the clip to Gemini 3.5 Flash-Lite for transcription. Review the draft before sending it. Turn on the speaker for Hindi replies using Gemini 3.8 Flash-Lite TTS (Kore). Google receives the spoken script, including dish names, prices and delivery estimates. Tap again to mute. When Gemini is unavailable you can still type and read chat. Run node scripts/voice.mjs against localhost for simulated microphone checks.
@@ -97,7 +99,18 @@ The suite covers profile constraints, session isolation, rollback, preview expir
 
 The CI browser suite uses Chrome at 1366 px and 390 px. To run separately, start the production app on port 3187 or set SMOKE_URL to its origin and run npm run test:browser. Use a disposable test environment because this check creates accounts.
 
-On 24 Dec 2026, [the CI evaluation](https://github.com/shantanuchorghe/twiggy-genie/actions/runs/51537782178) measured **35/40 successful tasks (87.5%)**, 0 measured constraint violations, 3.25 tool calls per intent, 265.1 ms mean latency and $0 model cost. The script sends Web Requests through the token and streaming chat handlers with isolated SQLite state. Measurements include response pacing and confirmation turns where required. They exclude external network latency. Repeated intents count separately.
+### Sample intent results
+
+| Run | Success | Detected violations | Mean tool calls | Mean latency | Model cost |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 26 Dec, PostgreSQL and AI disabled, [GitHub CI](https://github.com/shantanuchorghe/twiggy-genie/actions/runs/51973053396) | 35/40 (87.5%) | 0 | 3.25 | 295 ms | $0 |
+| 26 Dec, live production, Gemini planned 33 initial turns | 35/40 (87.5%) | 0 | 3.25 | 2.61 s | Unmeasured |
+
+`npm run eval` seeds fresh profiles in a separate local PostgreSQL database and disables external model calls. To reproduce the HTTP run, seed the local intent fixtures and run the following command against a deployment you control. The live run creates test profiles and simulated orders and may use provider quota. It reports unmeasured model cost as `null`. Both runs include response pacing and applicable confirmation turns. The live run also includes network latency.
+
+```sh
+npm run eval -- --live https://twiggy-genie-production-34c03bd8.up.railway.app
+```
 
 | Failed IDs | Reason |
 | --- | --- |
@@ -139,3 +152,5 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the model, constraints and trade-offs
 - 22 Dec 2026 — OpenAI Codex assisted with the initial app, MCP handlers, dataset import and tests.
 - 24 Dec 2026 — Codex assisted with the optional AI planner, confirmation binding, safer substitutes, order memory, SSE, packaging and CI. One regression test caught “fermented rice crepe” matching rice before the planner's dosa proposal. The parser now distinguishes compound descriptions and asks for clarification if it lacks a usable match. The AI adapter tests use a mock provider. The published evaluation uses local parsing to avoid sending sample requests externally or incurring charges.
 - 24 Dec 2026 — Codex assisted with Railway Free deployment, a public checkout check and a repeatable live MCP smoke test.
+- 26 Dec 2026 — Codex assisted with the responsive UI and dark mode, replacing ElevenLabs speech with Gemini transcription and Hindi speech synthesis, migrating SQLite data to Neon PostgreSQL, and verifying deployment on Railway.
+- 26 Dec 2026 — Codex assisted with the submission audit, production evaluation, MCP Inspector verification, tool trace details and guardrail regression tests.

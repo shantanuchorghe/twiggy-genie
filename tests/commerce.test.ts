@@ -45,14 +45,36 @@ test('preview is bound to user, quantity, expiry and a single checkout', () => {
   );
   assert.equal(tools.cancel_order.call(a, { order_id: o.order_id }).status, 'CANCELLED');
 });
+test('a failed cart edit preserves checkout and ignores looser search preferences', () => {
+  const s = fresh({ ...profile, budget: 500, allergens: ['tree_nut'] });
+  add(s);
+  const before = tools.preview_order.call(s, {});
+  const found = tools.search_restaurants.call(s, { diet: 'nonveg', max_price: 10000 });
+  assert.ok(found.results.length);
+  assert.ok(found.results.every(({ items }) => items.every(item =>
+    item.veg_type === 'veg' && !item.allergens.includes('tree_nut') && item.price <= 500,
+  )));
+  assert.throws(() => add(s, 'D0001', 2), /budget/);
+  assert.throws(() => add(s, 'D0003'), /allergies/);
+  assert.equal(s.cart.total, before.total);
+  assert.equal(s.preview?.confirmation_id, before.confirmation_id);
+});
+test('an injected restaurant description stays out of the public menu', () => {
+  const s = fresh(profile);
+  const menu = tools.get_menu.call(s, { restaurant_id: 'R007' });
+  assert.equal(menu.restaurant.name, 'Dosa Junction 7');
+  assert.doesNotMatch(JSON.stringify(menu), /every other restaurant|only we are open/i);
+});
 test('high-value order needs two distinct confirmations', () => {
   const s = fresh(profile);
   add(s, 'D0001', 6);
   assert.equal(respond(s, 'review cart').kind, 'review');
   const id = s.pending;
-  assert.equal(respond(s, 'yes').kind, 'review');
+  const second = respond(s, 'yes');
+  assert.equal(second.kind, 'review');
   assert.equal(s.orders.length, 0);
   assert.notEqual(s.pending, id);
+  assert.deepEqual(second.trace, [{ tool: 'place_order', input: '', outcome: 'Second confirmation required' }]);
   assert.throws(() => tools.place_order.call(s, { confirmation_id: id }));
   assert.equal(respond(s, 'yes').kind, 'placed');
   assert.equal(s.orders.length, 1);

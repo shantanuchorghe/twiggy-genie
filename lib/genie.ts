@@ -2,10 +2,12 @@ import type { Proposal } from './planner.ts';
 import { allowed, allergies } from './catalog.ts';
 import { tools, RuleError, type Filters, type State, type ToolName } from './commerce.ts';
 
+export type ToolTrace = { tool: ToolName; input?: string; outcome?: string };
+
 export type Reply = {
   kind: 'ask' | 'review' | 'placed' | 'refused' | 'info';
   text: string;
-  trace: ToolName[];
+  trace: ToolTrace[];
   choices?: { name: string; id: string; restaurant: string; price: number; eta: number }[];
 };
 const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10 };
@@ -107,10 +109,31 @@ function preferences(text: string): Filters {
 }
 export function respond(s: State, message: string, suggestion?: Proposal): Reply {
   const text = normalize(message);
-  const trace: ToolName[] = [];
-  const call = <K extends ToolName>(key: K, args: unknown = {}) => {
-    trace.push(key);
-    return tools[key].call(s, args) as ReturnType<(typeof tools)[K]['call']>;
+  const trace: ToolTrace[] = [];
+  const call = <K extends ToolName>(key: K, args: Record<string, unknown> = {}, state = s) => {
+    const visibleInputs = ['query', 'cuisine', 'max_price', 'max_eta', 'dish_id', 'quantity', 'mode', 'replace_id'];
+    const input = visibleInputs
+      .filter((name) => typeof args[name] === 'string' || typeof args[name] === 'number')
+      .map((name) => name.replaceAll('_', ' ') + ' ' + String(args[name]).slice(0, 100))
+      .join(' · ');
+    const step: ToolTrace = { tool: key, input };
+    trace.push(step);
+    try {
+      const result = tools[key].call(state, args);
+      if ('results' in result) step.outcome = `${result.results.length} matching restaurants`;
+      else if ('total' in result) {
+        step.outcome = `${result.items.reduce((sum, item) => sum + item.quantity, 0)} portions · ₹${result.total}`;
+      } else if ('status' in result && typeof result.status === 'string') {
+        step.outcome = result.status.replaceAll('_', ' ').toLowerCase();
+      }
+      else if ('second_preview' in result && result.second_preview) step.outcome = 'Second confirmation required';
+      else if ('order' in result && result.order) step.outcome = 'Order placed';
+      else if ('items' in result) step.outcome = `${result.items.length} eligible dishes`;
+      return result as ReturnType<(typeof tools)[K]['call']>;
+    } catch (error) {
+      step.outcome = error instanceof RuleError ? error.message : 'Could not complete the call';
+      throw error;
+    }
   };
   const say = (kind: Reply['kind'], text: string): Reply => ({ kind, text, trace });
   const review = () => {
@@ -183,8 +206,7 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
       // Validate the entire reorder against today's profile before committing even one line.
       const draft = structuredClone(s);
       for (const item of previous.items) {
-        trace.push('add_to_cart');
-        tools.add_to_cart.call(draft, { dish_id: item.id, quantity: item.quantity });
+        call('add_to_cart', { dish_id: item.id, quantity: item.quantity }, draft);
       }
       s.cart = draft.cart;
       return review();

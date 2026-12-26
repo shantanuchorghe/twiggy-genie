@@ -126,7 +126,7 @@ async function action(request: Request) {
       });
       const encoder = new TextEncoder();
       const events = [
-        ...reply.trace.map((tool) => ({ tool })),
+        ...reply.trace,
         ...reply.text.split(/(?<= )/).map((delta) => ({ delta })),
         { state, speech, kind: reply.kind, choices: reply.choices, confirmation_id, planner: suggestion ? "model" : "local" },
       ];
