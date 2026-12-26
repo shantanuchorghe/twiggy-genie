@@ -42,6 +42,12 @@ test('the planner can constrain search but cannot place orders or forge a checko
   }
 });
 
+test('an AI dosa search in Pune cannot select paneer from Dosa Point', () => {
+  const s = fresh({ ...profile, city: 'Pune', allergens: [] });
+  respond(s, 'fermented rice crepe', { query: 'dosa' });
+  assert.match(s.cart.items[0].name, /dosa/i);
+});
+
 test('browsing is read-only and only a current suggested dish can be picked', () => {
   const s = fresh(profile);
   const r = respond(s, 'show dosa options under 400');

@@ -180,6 +180,8 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
       : undefined;
     if (swap && !old) return say('ask', 'Which dish should I replace?');
     const f = preferences(swap ? text.split(/ for | with /).at(-1)! : text);
+    // Model queries describe food. Restaurant names alone cannot satisfy them.
+    const proposedDish = f.query ? undefined : suggestion?.query?.toLowerCase();
     if (suggestion) {
       f.query ??= suggestion.query;
       f.cuisine ??= suggestion.cuisine;
@@ -233,6 +235,7 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
     const candidates = result.results
       .filter((r) => !restaurant || r.restaurant.id === restaurant)
       .flatMap(r => r.items).filter(d => d.id !== old?.id)
+      .filter(d => !proposedDish || d.name.toLowerCase().includes(proposedDish))
       .sort((a, b) => /cheapest|budget friendly|sasta/.test(text) ? a.price - b.price
         : /fastest|quickest|jaldi/.test(text) ? a.eta_minutes - b.eta_minutes
         : b.rating - a.rating || a.eta_minutes - b.eta_minutes);
