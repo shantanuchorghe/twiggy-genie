@@ -618,3 +618,32 @@ input {
   .composer input { width: 0; }
   .coords label { font-size: 12px; }
 }
+
+.composer .voice {
+  background: #faf6f1;
+  color: var(--ink);
+  padding: 9px;
+}
+.composer .voice[aria-pressed=true] { background: var(--pale); color: #ad320b; }
+.sharing {
+  margin: 14px 0;
+  background: var(--pale);
+  padding: 12px;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.sharing input { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
+.sharing button { display: inline-flex; color: #a9330e; font-weight: 600; padding: 5px 10px 5px 0; }
+.groupMenu { max-width: 640px; padding: 34px 20px; margin: auto; }
+.groupMenu > strong { display: flex; align-items: center; gap: 8px; color: #b73810; }
+.groupMenu h1 { font-size: 32px; margin: 24px 0 8px; }
+.groupMenu p, .groupMenu small { display: block; color: var(--muted); }
+.groupMenu section { background: white; border: 1px solid var(--border); padding: 18px; border-radius: 16px; }
+.groupRow { display: flex; align-items: center; gap: 15px; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.groupRow .primary { flex: none; width: auto; }
+.groupRow button:disabled { opacity: .6; }
+.groupMenu [role=status] { color: #a9330e; font-weight: 600; }
+@media (max-width: 480px) {
+  .composer form { gap: 4px; padding: 7px; }
+  .composer input { padding: 0 4px; }
+}

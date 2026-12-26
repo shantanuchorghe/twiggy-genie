@@ -38,6 +38,7 @@ const order = cart.extend({
 export type Cart = z.infer<typeof cart>;
 export type Order = z.infer<typeof order>;
 export type State = {
+  group?: { hash: string; expires: number };
   profile: Profile;
   cart: Cart;
   orders: Order[];
@@ -181,7 +182,7 @@ export const tools = {
       if (quantity) remaining.push({ ...d, quantity, eta_minutes: 0, restaurant_name: '' });
       s.cart = checked(s, remaining);
       invalidate(s);
-      if (!remaining.length) delete s.limits;
+      if (!remaining.length) { delete s.limits; delete s.group; }
       return s.cart;
     },
   ),
@@ -227,6 +228,7 @@ export const tools = {
       s.cart = empty();
       delete s.limits;
       invalidate(s);
+      delete s.group;
       return { order: placed };
     },
   ),

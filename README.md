@@ -18,6 +18,13 @@ curl -fsS -X POST https://twiggy-genie-production-34c03bd8.up.railway.app/api/ev
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
+## Bonus demo
+
+- **Voice** — In Chrome on HTTPS or localhost, click the mic, allow access and say “cheapest vegetarian meal”. Check the transcript and send it. Toggle the speaker to hear the last reply and subsequent responses. Speech uses browser recognition and synthesis in Indian English. Recognition may use the browser vendor’s servers. Text remains available when speech is unsupported.
+- **Group orders** — In a fresh Pune vegetarian cart with a ₹500 budget, try “cheapest vegetarian meal”. Open the cart, start a group order and copy the link into a second browser. Add a dish, wait about four seconds for the host cart to refresh, then review again. Guests can see dishes and totals and add one serving at a time. Check guest allergies separately. Stop sharing to revoke access.
+- **Hinglish** — Try “Shakahari dikhao 300 rupay ke andar bina moongphali”, then pick a suggestion. “Cart dikha do” requests a preview.
+- **Time-based picks** — The welcome card follows Indian time. Breakfast runs until 11 am, lunch until 4 pm, evening snacks until 7 pm, then dinner until midnight.
+
 ## Run locally
 
 Use Node.js 24 LTS and npm. Run from the repository root.

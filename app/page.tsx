@@ -1,4 +1,5 @@
 'use client';
+import { useVoice } from './voice';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowUp,
@@ -20,7 +21,7 @@ import {
 import type { Cart, Order } from '../lib/commerce';
 import type { Profile } from '../lib/catalog';
 
-type Session = { aiEnabled: boolean; cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
+type Session = { sharing: boolean; aiEnabled: boolean; cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
 type Entry = {
   mine?: boolean;
   text: string;
@@ -33,9 +34,9 @@ function suggestionForNow() {
   const hour = Number(new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata',
   }).format(new Date()));
-  if (hour < 11) return ['☀️','Breakfast picks','Light and mild','Show mild breakfast options'];
+  if (hour < 11) return ['☀️','Breakfast picks','Light and mild','Show mild South Indian breakfast options'];
   if (hour < 16) return ['🥘','Lunch for two','Within ₹500','Order lunch for two under ₹500'];
-  if (hour < 19) return ['🥟','Evening snacks','Under ₹200','Show snacks under ₹200'];
+  if (hour < 19) return ['🥟','Evening snacks','Under ₹200','Show street food snacks under ₹200'];
   return ['🥘','Dinner for two','Within ₹500','Order dinner for two under ₹500'];
 }
 const initial: Profile = { city: 'Pune', diet: 'veg', address: '', allergens: [], budget: 500 };
@@ -96,6 +97,38 @@ export default function Home() {
     order = session?.order;
   const lines = cart?.items ?? [],
     count = lines.reduce((n, x) => n + x.quantity, 0);
+  const voice = useVoice(setDraft, setError);
+  const [invite, setInvite] = useState('');
+  const [copied, setCopied] = useState(false);
+  const sharing = session?.sharing;
+  useEffect(() => {
+    if (!sharing) { setInvite(''); return; }
+    if (busy) return;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      try {
+        const fresh: Session = await (await api('session')).json();
+        if (stopped) return;
+        if (JSON.stringify(fresh.cart) !== JSON.stringify(cart)) {
+          setMessages(prev => [...prev, { text: 'Shared cart updated. Review the new total before ordering.' }]);
+        }
+        setSession(fresh);
+      } catch { /* Try again on the next refresh. */ }
+    }, 4000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [sharing, busy, cart]);
+  async function share(open: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      const { code } = await (await api('group', { open })).json();
+      setInvite(code ? location.origin + '/group#' + code : '');
+      setCopied(false);
+      setSession(prev => prev && { ...prev, sharing: open });
+      if (!open) await start();
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
   async function start() {
     try {
       const r = await fetch('/api/session', { cache: 'no-store' });
@@ -113,6 +146,8 @@ export default function Home() {
       setTimely(suggestionForNow());
       void start();
     }
+    const timer = setInterval(() => setTimely(suggestionForNow()), 60000);
+    return () => clearInterval(timer);
   }, []);
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'nearest' });
@@ -161,6 +196,7 @@ export default function Home() {
         }
         setMessages([...before, { ...reply }]);
       }
+      voice.readReply(reply.text);
     } catch (e) {
       setMessages(before);
       await start();
@@ -174,7 +210,7 @@ export default function Home() {
     setError('');
     try {
       const c = await (await api('commerce/add_to_cart', { dish_id, quantity, mode: 'set' })).json();
-      setSession((prev) => prev && { ...prev, cart: c });
+      setSession((prev) => prev && { ...prev, cart: c, sharing: !!c.items.length && prev.sharing });
       setMessages((prev) => [
         ...prev,
         { text: 'Cart updated. Review it before ordering.', trace: ['add_to_cart'] },
@@ -271,7 +307,7 @@ export default function Home() {
                 <h1>
                   What are you <em>craving?</em>
                 </h1>
-                <p>Tell me your tastes, budget or delivery time.</p>
+                <p>Try English or Hinglish, like “₹300 ke andar kuch teekha”.</p>
                 <div className="ideas">
                   {[ideas[0], timely, ideas[2], ideas[3]].map(([emoji, name, desc, prompt]) => (
                     <button key={name} disabled={!session || busy} onClick={() => send(prompt)}>
@@ -354,14 +390,16 @@ export default function Home() {
                 void send(draft);
               }}
             >
+              {voice.controls(busy, messages.at(-1)?.text || '')}
               <input
+                readOnly={voice.listening}
                 aria-label="Message Genie"
                 maxLength={500}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="Ask Genie for a dish or a recommendation…"
+                placeholder={voice.listening ? "Listening…" : "Ask Genie for a dish…"}
               />
-              <button aria-label="Send" disabled={!draft.trim() || busy || !session}>
+              <button aria-label="Send" disabled={voice.listening || !draft.trim() || busy || !session}>
                 {busy ? <LoaderCircle size={21} /> : <ArrowUp size={22} />}
               </button>
             </form>
@@ -423,6 +461,20 @@ export default function Home() {
               <div className="line">
                 <strong>Total</strong>
                 <strong>₹{cart?.total}</strong>
+              </div>
+              <div className="sharing">
+                {!sharing ? <button disabled={busy} onClick={() => share(true)}>+ Start a group order</button> : <>
+                  <b>Group order open</b>
+                  <p>Anyone with the link can see the cart and add dishes for 30 minutes. Only you can check out.</p>
+                  {invite ? <>
+                    <input aria-label="Group link" readOnly value={invite} onFocus={e => e.target.select()}/>
+                    <button onClick={async () => {
+                      try { await navigator.clipboard.writeText(invite); setCopied(true); }
+                      catch { setError('Select the link and copy it manually.'); }
+                    }}>{copied ? 'Copied!' : 'Copy link'}</button>
+                  </> : <button disabled={busy} onClick={() => share(true)}>Replace invite link</button>}
+                  <button disabled={busy} onClick={() => share(false)}>Stop sharing</button>
+                </>}
               </div>
               <button className="primary" disabled={busy} onClick={() => send('Review cart')}>
                 Review order

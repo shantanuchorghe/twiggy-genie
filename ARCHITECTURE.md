@@ -57,3 +57,7 @@ Delivery estimates use the slowest prep time plus great-circle travel at 25 km/h
 ## Operations
 
 The container runs one non-root Next.js process after preparing the volume. The validated catalogue lives under /app/.data, separate from /data/genie.sqlite on the volume. Mounting a blank volume therefore preserves menu availability. Sessions expire after 24 hours. Account creation periodically removes stale sessions and expired anonymous profiles. Account, chat and evaluation endpoints have process-local burst limits. Only enable TRUST_PROXY when the last forwarded address is supplied by a trusted reverse proxy. SQLite and in-process limits assume one replica. A multi-replica deployment would need shared transactional storage and shared rate limits.
+
+## Shared cart access
+
+The host creates or replaces an invitation through authenticated POST /api/group. Its 32 random bytes travel in a URL fragment. Only the digest and 30-minute expiry live in the host state. POST /api/invite uses the code without cookies. The response contains the restaurant name, eligible dishes, cart line names, quantities and total. It omits profile, history and confirmation IDs. A guest addition runs the normal cart handler in the SQLite write transaction, invalidating pending confirmations. Links close on revocation, replacement, checkout, profile change or an emptied cart. The browser polls while sharing. Host restrictions apply to all additions. Guests must check their own restrictions.

@@ -9,7 +9,7 @@ import {
   type State,
   type ToolName,
 } from '../../../lib/commerce.ts';
-import { register, login, logout, change, read, Unauthorized } from '../../../lib/db.ts';
+import { shareCart, visitCart, register, login, logout, change, read, Unauthorized } from '../../../lib/db.ts';
 import { allowedOrigin, throttled, rejectBurst } from '../../../lib/http.ts';
 import { aiEnabled, planSearch } from '../../../lib/planner.ts';
 import { respond } from '../../../lib/genie.ts';
@@ -19,7 +19,7 @@ const credentials = z.object({
   password: z.string().min(8).max(128),
 });
 function snapshot(s: State) {
-  return { aiEnabled: aiEnabled(), profile: s.profile, cart: s.cart, order: s.orders[0] ? current(s.orders[0]) : null, cities };
+  return { sharing: !!s.group && s.group.expires > Date.now(), aiEnabled: aiEnabled(), profile: s.profile, cart: s.cart, order: s.orders[0] ? current(s.orders[0]) : null, cities };
 }
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -62,6 +62,14 @@ async function action(request: Request) {
       logout(token);
       return session('', request);
     }
+    if (path === 'group' || path === 'invite') {
+      if (throttled(request, 'group', 180)) return rejectBurst();
+      if (path === 'group') return json(shareCart(token, z.boolean().parse(body.open)));
+      const { code, dish } = z.object({
+        code: z.string().regex(/^[a-f0-9]{64}$/), dish: z.string().min(1).max(50).optional(),
+      }).strict().parse(body);
+      return json(visitCart(code, dish));
+    }
     if (path === 'profile')
       return json(
         change(token, (s) => {
@@ -69,6 +77,7 @@ async function action(request: Request) {
           s.profile = profile;
           s.cart = empty();
           delete s.limits;
+          delete s.group;
           invalidate(s);
           return snapshot(s);
         }),
