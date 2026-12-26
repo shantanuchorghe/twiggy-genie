@@ -20,14 +20,14 @@ curl -fsS -X POST https://twiggy-genie-production-34c03bd8.up.railway.app/api/ev
 
 ## Bonus demo
 
-- **Voice** — In Chrome on HTTPS or localhost, click the mic, allow access and say “cheapest vegetarian meal”. Check the transcript and send it. Toggle the speaker to hear the last reply and subsequent responses. Speech uses browser recognition and synthesis in Indian English. Recognition may use the browser vendor’s servers. Text remains available when speech is unsupported.
+- **Voice** — Set GEMINI_API_KEY on the server for both speech directions. On HTTPS or localhost, tap the mic, speak, then tap Stop. After 15 seconds recording stops automatically. The server sends the clip to Gemini 3.5 Flash-Lite for transcription. Review the draft before sending it. Turn on the speaker for Hindi replies using Gemini 3.8 Flash-Lite TTS (Kore). Google receives the spoken script, including dish names, prices and delivery estimates. Tap again to mute. When Gemini is unavailable you can still type and read chat. Run node scripts/voice.mjs against localhost for simulated microphone checks.
 - **Group orders** — In a fresh Pune vegetarian cart with a ₹500 budget, try “cheapest vegetarian meal”. Open the cart, start a group order and copy the link into a second browser. Add a dish, wait about four seconds for the host cart to refresh, then review again. Guests can see dishes and totals and add one serving at a time. Check guest allergies separately. Stop sharing to revoke access.
 - **Hinglish** — Try “Shakahari dikhao 300 rupay ke andar bina moongphali”, then pick a suggestion. “Cart dikha do” requests a preview.
 - **Time-based picks** — The welcome card follows Indian time. Breakfast runs until 11 am, lunch until 4 pm, evening snacks until 7 pm, then dinner until midnight.
 
 ## Run locally
 
-Use Node.js 24 LTS and npm. Run from the repository root.
+Use Node.js 24 LTS and npm. Run from the repository root. Set DATABASE_URL in the ignored .env.local file to the pooled connection string from the Neon project's Connect panel. Use a separate Neon development branch or a local PostgreSQL instance for development. The startup scripts initialize the tables. No database credentials are required at build time.
 
 ```sh
 npm install
@@ -49,7 +49,7 @@ The seed script verifies the official v1 ZIP and extracts 120 restaurants, 3,000
 
 ## Optional language model
 
-The app works locally without keys. Set GEMINI_API_KEY and/or GROQ_API_KEY in Railway service variables or an ignored .env.local. Never share keys in chat or commit them. Gemini (gemini-3.5-flash-lite) runs first. On errors, timeouts or invalid tool calls, Groq (openai/gpt-oss-20b) gets the same message. Each gets three seconds when both are configured, otherwise one gets six seconds. Local parsing remains available if both fail.
+The database connection is required. AI keys are optional for typed ordering. Set GEMINI_API_KEY for voice and primary search, and GROQ_API_KEY for secondary search. Keep them in server variables or the ignored .env.local file. If neither planner is available the app can still handle basic text orders.
 
 Override model IDs with GEMINI_MODEL or GROQ_MODEL. Legacy GENIE_API_KEY, GENIE_API_URL and GENIE_MODEL settings apply only when neither provider-specific key is set.
 
@@ -82,6 +82,8 @@ Show the preview to the user and wait for consent. Above ₹2,000 the first conf
 
 ## Verification
 
+Set TEST_DATABASE_URL in .env.test.local to a separate disposable PostgreSQL database. Tests, evaluation and local smoke checks create simulated accounts and orders. Never point these at production. CI provides its own PostgreSQL 17 service.
+
 ```sh
 npm run typecheck
 npm test
@@ -91,7 +93,7 @@ npm run smoke
 npm start
 ```
 
-The Node test suite covers the SDK client, profile constraints, restaurant availability, session isolation, rollback, preview expiry and reuse, high-value orders, cart edits, lifecycle and cancellation. The unit test uses an in-process fetch adapter. The smoke script also connects an official MCP SDK client to the production HTTP server, races two placement requests with one confirmation ID and verifies only one succeeds. It creates a temporary SQLite database by default. Set SMOKE_URL to test a deployed URL with a fresh simulated user.
+The suite covers profile constraints, session isolation, rollback, preview expiry, high-value orders, group sharing, voice and cancellation. The smoke test starts a production server on port 3187 and races two checkout requests with a single confirmation. Exactly one should succeed. Set SMOKE_URL to target an already running service instead.
 
 The CI browser suite uses Chrome at 1366 px and 390 px. To run separately, start the production app on port 3187 or set SMOKE_URL to its origin and run npm run test:browser. Use a disposable test environment because this check creates accounts.
 
@@ -107,14 +109,20 @@ The evaluator counts these refusals as failures even when the assistant offers a
 
 ## Deploy
 
-The included Dockerfile builds with Node 24, verifies and seeds the dataset, and runs Next.js on the assigned PORT. The image keeps catalogue files separate from the writable SQLite database.
+The Dockerfile builds on Node 24. The runtime starts as a non-root user, creates the PostgreSQL tables if needed and starts Next.js on PORT. The catalogue stays in the image.
 
 ```sh
 docker build -t twiggy-genie .
-docker run --rm -p 3000:3000 -v twiggy-data:/data -e APP_ORIGIN=http://localhost:3000 twiggy-genie
+docker run --rm -p 3000:3000 --env-file .env.local -e APP_ORIGIN=http://localhost:3000 twiggy-genie
 ```
 
-For Railway, connect this repository's main branch, attach one persistent volume at `/data`, and generate a public domain. Keep one replica. The checked-in railway.json uses `/api/health` as the readiness probe. The app recognizes RAILWAY_PUBLIC_DOMAIN. For a custom domain set APP_ORIGIN to the exact HTTPS origin without a trailing slash. Keep the service available through the judging period. The deployed service uses a 500 MB volume. Run the **Verify live Twiggy Genie** workflow manually after a deployment to check the HTTPS app and MCP endpoint with an isolated test profile.
+### Railway cutover
+
+1. Back up the existing /data volume and stop writes before cutover. Keep the volume mounted for the first deployment.
+2. Stage the pooled Neon DATABASE_URL in the Railway service variables. Set GEMINI_API_KEY for speech and search, GROQ_API_KEY for fallback and APP_ORIGIN to the full HTTPS origin without a trailing slash. Keep credentials out of source control.
+3. For an existing SQLite deployment set SQLITE_IMPORT_PATH=/data/genie.sqlite for the first boot. Omit this for a fresh installation. Deploy the new image together with the variables. The one-time importer opens the source read-only, copies accounts, active guests, session digests, carts and orders in a transaction and requires a fresh preview. Existing email or session conflicts abort the import. A committed import marker prevents duplicates.
+4. Confirm /api/health returns 200, check an existing account and run the Verify live Twiggy Genie workflow. Remove SQLITE_IMPORT_PATH after verification. Retain the backup for rollback. Reverting to the old database will not include orders created after cutover.
+5. A new installation needs no writable volume. Keep one replica while rate limits are process-local.
 
 | Endpoint | Purpose |
 | --- | --- |

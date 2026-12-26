@@ -1,4 +1,7 @@
 'use client';
+import { NoodleBowl, Dish, Takeaway } from './art';
+import { ThemeToggle } from './theme';
+import { updatedCart } from '../lib/spoken';
 import { useVoice } from './voice';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
@@ -21,8 +24,9 @@ import {
 import type { Cart, Order } from '../lib/commerce';
 import type { Profile } from '../lib/catalog';
 
-type Session = { sharing: boolean; aiEnabled: boolean; cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
+type Session = { transcription: boolean; sharing: boolean; aiEnabled: boolean; cart: Cart; profile: Profile; order: Order | null; cities: Profile['city'][] };
 type Entry = {
+  speech?: string;
   mine?: boolean;
   text: string;
   trace?: string[];
@@ -34,18 +38,18 @@ function suggestionForNow() {
   const hour = Number(new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata',
   }).format(new Date()));
-  if (hour < 11) return ['☀️','Breakfast picks','Light and mild','Show mild South Indian breakfast options'];
-  if (hour < 16) return ['🥘','Lunch for two','Within ₹500','Order lunch for two under ₹500'];
-  if (hour < 19) return ['🥟','Evening snacks','Under ₹200','Show street food snacks under ₹200'];
-  return ['🥘','Dinner for two','Within ₹500','Order dinner for two under ₹500'];
+  if (hour < 11) return ['Breakfast picks','Light and mild','Show mild South Indian breakfast options'];
+  if (hour < 16) return ['Lunch for two','Within ₹500','Order lunch for two under ₹500'];
+  if (hour < 19) return ['Evening snacks','Under ₹200','Show street food snacks under ₹200'];
+  return ['Dinner for two','Within ₹500','Order dinner for two under ₹500'];
 }
 const initial: Profile = { city: 'Pune', diet: 'veg', address: '', allergens: [], budget: 500 };
 const diets = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
 const ideas = [
-  ['🌶️', 'Something spicy', 'Under ₹300', 'Something spicy under ₹300'],
-  ['🥘', 'Dinner for two', 'Within ₹500', 'Order dinner for two under ₹500'],
-  ['⏱️', 'In a hurry', 'Here in 30 min', 'Something that arrives in 30 minutes'],
-  ['🍨', 'A sweet treat', 'Desserts under ₹150', 'A dessert under ₹150'],
+  ['Something spicy', 'Under ₹300', 'Something spicy under ₹300'],
+  ['Dinner for two', 'Within ₹500', 'Order dinner for two under ₹500'],
+  ['In a hurry', 'Here in 30 min', 'Something that arrives in 30 minutes'],
+  ['A sweet treat', 'Desserts under ₹150', 'A dessert under ₹150'],
 ];
 function Genie() {
   return (
@@ -97,7 +101,7 @@ export default function Home() {
     order = session?.order;
   const lines = cart?.items ?? [],
     count = lines.reduce((n, x) => n + x.quantity, 0);
-  const voice = useVoice(setDraft, setError);
+  const voice = useVoice(setDraft, setError, !!session?.transcription);
   const [invite, setInvite] = useState('');
   const [copied, setCopied] = useState(false);
   const sharing = session?.sharing;
@@ -110,7 +114,7 @@ export default function Home() {
         const fresh: Session = await (await api('session')).json();
         if (stopped) return;
         if (JSON.stringify(fresh.cart) !== JSON.stringify(cart)) {
-          setMessages(prev => [...prev, { text: 'Shared cart updated. Review the new total before ordering.' }]);
+          setMessages(prev => [...prev, { speech: updatedCart, text: 'Shared cart updated. Review the new total before ordering.' }]);
         }
         setSession(fresh);
       } catch { /* Try again on the next refresh. */ }
@@ -166,6 +170,7 @@ export default function Home() {
   }, [order?.order_id, order?.status]);
   async function send(text: string, label = text) {
     if (!text.trim() || busy || !session) return;
+    voice.cancel();
     setBusy(true);
     setDraft('');
     setError('');
@@ -189,6 +194,7 @@ export default function Home() {
           if (event.delta) reply.text += event.delta;
           if (event.state) {
             setSession(event.state);
+            reply.speech = event.speech;
             reply.review = event.kind === 'review';
             reply.confirmation_id = event.confirmation_id;
             reply.choices = event.choices;
@@ -196,7 +202,7 @@ export default function Home() {
         }
         setMessages([...before, { ...reply }]);
       }
-      voice.readReply(reply.text);
+      voice.readReply(reply.speech || reply.text);
     } catch (e) {
       setMessages(before);
       await start();
@@ -206,6 +212,7 @@ export default function Home() {
     }
   }
   async function adjust(dish_id: string, quantity: number) {
+    voice.cancel();
     setBusy(true);
     setError('');
     try {
@@ -213,7 +220,7 @@ export default function Home() {
       setSession((prev) => prev && { ...prev, cart: c, sharing: !!c.items.length && prev.sharing });
       setMessages((prev) => [
         ...prev,
-        { text: 'Cart updated. Review it before ordering.', trace: ['add_to_cart'] },
+        { speech: updatedCart, text: 'Cart updated. Review it before ordering.', trace: ['add_to_cart'] },
       ]);
     } catch (e) {
       setError((e as Error).message);
@@ -261,11 +268,11 @@ export default function Home() {
       <header>
         <div className="nav">
           <div className="brand">
-            twiggy<span>genie</span>
+            <Genie />twiggy<span>genie</span>
           </div>
           <button className="location" onClick={() => changeModal('profile')}>
             <MapPin size={18} />
-            {profile.city}
+            <span>{profile.city}</span>
             <ChevronDown size={15} />
           </button>
           <button className="prefs" onClick={() => changeModal('profile')}>
@@ -274,6 +281,7 @@ export default function Home() {
               {diets[profile.diet]} · ₹{profile.budget}
             </span>
           </button>
+          <ThemeToggle />
           <button className="round" aria-label="Account" onClick={() => changeModal('login')}>
             <UserRound size={19} />
           </button>
@@ -291,6 +299,7 @@ export default function Home() {
               <button
                 disabled={busy}
                 onClick={async () => {
+                  voice.cancel();
                   await api('clear', {});
                   setMessages([]);
                 }}
@@ -303,15 +312,23 @@ export default function Home() {
           <div className="feed" aria-live="polite">
             {!messages.length ? (
               <div className="welcome">
-                <Genie />
-                <h1>
-                  What are you <em>craving?</em>
-                </h1>
-                <p>Try English or Hinglish, like “₹300 ke andar kuch teekha”.</p>
+                <div className="special">
+                  <div>
+                    <h1>What are you<br />craving?</h1>
+                    <p>Tell Genie in English, Hindi or Hinglish.</p>
+                  </div>
+                  <NoodleBowl />
+                </div>
+                <div className="discover">
+                  <h2>Quick picks</h2>
+                  <button disabled={!session || busy} onClick={() => send('Show me the fastest options')}>
+                    Browse nearby dishes <ArrowUpRight size={16} />
+                  </button>
+                </div>
                 <div className="ideas">
-                  {[ideas[0], timely, ideas[2], ideas[3]].map(([emoji, name, desc, prompt]) => (
+                  {[ideas[0], timely, ideas[2], ideas[3]].map(([name, desc, prompt], index) => (
                     <button key={name} disabled={!session || busy} onClick={() => send(prompt)}>
-                      <i>{emoji}</i>
+                      <Dish index={index} />
                       <div>
                         <strong>{name}</strong>
                         <small>{desc}</small>
@@ -320,13 +337,10 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
-                <div className="discover">
-                  <button disabled={!session || busy} onClick={() => send('Show me the fastest options')}>
-                    Browse nearby dishes <ArrowUpRight size={15} />
-                  </button>
-                  {order && order.status !== 'CANCELLED' &&
-                    <button disabled={busy} onClick={() => send('My usual')}>Order my usual</button>}
-                </div>
+                {order && order.status !== 'CANCELLED' &&
+                  <button className="usual" disabled={busy} onClick={() => send('My usual')}>
+                    <RotateCcw size={15} />Order my usual
+                  </button>}
               </div>
             ) : (
               <div className="thread">
@@ -390,21 +404,21 @@ export default function Home() {
                 void send(draft);
               }}
             >
-              {voice.controls(busy, messages.at(-1)?.text || '')}
               <input
                 readOnly={voice.listening}
                 aria-label="Message Genie"
                 maxLength={500}
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={voice.listening ? "Listening…" : "Ask Genie for a dish…"}
+                onChange={(e) => { setError(''); setDraft(e.target.value); }}
+                placeholder={voice.listening ? voice.prompt : "Ask Genie…"}
               />
+              {voice.controls(busy || !session, messages.at(-1)?.speech || '')}
               <button aria-label="Send" disabled={voice.listening || !draft.trim() || busy || !session}>
                 {busy ? <LoaderCircle size={21} /> : <ArrowUp size={22} />}
               </button>
             </form>
             <small>
-              <ShieldCheck size={14} /> Simulated orders · {session?.aiEnabled ? 'Chat uses an external AI planner' : 'Review before ordering'}
+              <ShieldCheck size={14} /> Simulated orders{voice.spoken && (voice.speaking ? ' · Preparing audio…' : ' · Hindi audio')}{session?.transcription && ' · Gemini voice'} · {session?.aiEnabled ? 'Chat uses an external AI planner' : 'Review before ordering'}
             </small>
           </div>
         </section>
@@ -420,11 +434,9 @@ export default function Home() {
           {error && mobile && <p role="alert">{error}</p>}
           {!lines.length ? (
             <div className="empty">
-              <div className="bag">
-                <ShoppingBag strokeWidth={1.4} size={47} />
-              </div>
+              <Takeaway />
               <strong>Your cart is empty</strong>
-              <p>Ask Genie for a meal and your picks will appear here.</p>
+              <p>Choose a dish to start your order.</p>
             </div>
           ) : (
             <div className="lines">

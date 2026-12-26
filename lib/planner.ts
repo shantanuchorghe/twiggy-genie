@@ -97,7 +97,14 @@ async function requestProposal(
       body: JSON.stringify({
         model,
         messages: [
-          { role: 'system', content: 'Convert English or Hinglish food requests into one menu search. Never guess the dish for a vague request. Return empty arguments if ambiguous. Do not issue other actions. Use only explicit preferences.' },
+          { role: 'system', content: [
+            'Convert English, Hindi (Devanagari), or Hinglish food requests into one menu search.',
+            'Use the English menu spelling of the full dish name. Ignore politeness and ordering phrases.',
+            'For "हे क्या तुम मुझे एक वडा पाव order कर सकते हो क्या?" return only {"query":"vada pav"}.',
+            'For "ढाई सौ रुपये के अंदर कुछ तीखा दिखाओ" return {"max_price":250,"min_spice":4}.',
+            'Only include explicit preferences. Never infer cuisine, diet or spice from a dish name.',
+            'A portion count is not a price. If ambiguous return empty arguments. Never issue other actions.',
+          ].join(' ') },
           { role: 'user', content: message },
         ],
         tools: [{ type: 'function', function: search }],

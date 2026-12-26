@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { allergies, allowed, catalog, restaurant, dish, travel, type Profile } from './catalog.ts';
@@ -38,6 +39,7 @@ const order = cart.extend({
 export type Cart = z.infer<typeof cart>;
 export type Order = z.infer<typeof order>;
 export type State = {
+  speechDigest?: string;
   group?: { hash: string; expires: number };
   profile: Profile;
   cart: Cart;
@@ -56,6 +58,7 @@ export function current(o: Order, now = Date.now()): Order {
   return { ...o, status: o.status === 'CANCELLED' ? 'CANCELLED' : phases[Math.min(step, 4)] };
 }
 export function invalidate(s: State) {
+  delete s.speechDigest;
   delete s.preview;
   delete s.pending;
   delete s.suggestions;
@@ -211,7 +214,7 @@ export const tools = {
       if (!p || p.confirmation_id !== a.confirmation_id || p.expires_at <= Date.now())
         throw new RuleError('Preview expired or changed. Review your cart again.');
       const c = checked(s, s.cart.items);
-      if (JSON.stringify(c.items) !== JSON.stringify(p.items) || c.total !== p.total || c.eta_minutes !== p.eta_minutes)
+      if (!isDeepStrictEqual(c.items, p.items) || c.total !== p.total || c.eta_minutes !== p.eta_minutes)
         throw new RuleError('Cart changed. Preview again.');
       if (p.extra_confirmation) {
         s.preview = { ...p, confirmation_id: randomUUID(), extra_confirmation: false };

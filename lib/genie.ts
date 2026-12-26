@@ -9,14 +9,49 @@ export type Reply = {
   choices?: { name: string; id: string; restaurant: string; price: number; eta: number }[];
 };
 const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10 };
+// Speech recognition often returns Hindi in Devanagari even for English dish names.
+const hindi: Record<string, string> = {
+  पिज्जा: 'pizza', पिजा: 'pizza', पीज्जा: 'pizza', पीजा: 'pizza',
+  वडा: 'vada', वाडा: 'vada', पाव: 'pav', पांव: 'pav',
+  वडापाव: 'vada pav', वाडापाव: 'vada pav', भाजी: 'bhaji', पावभाजी: 'pav bhaji',
+  पानी: 'pani', पुरी: 'puri', पूरी: 'puri', भेल: 'bhel', चाट: 'chaat', दाबेली: 'dabeli',
+  छोले: 'chole', भटूरे: 'bhature', भटुरे: 'bhature', दाल: 'dal', मखनी: 'makhani',
+  कढाई: 'kadai', कडाई: 'kadai', बटर: 'butter', चिली: 'chilli', थाली: 'thali',
+  रसमलाई: 'rasmalai', ब्राउनी: 'brownie', उपमा: 'upma', खिचडी: 'khichdi',
+  मंचूरियन: 'manchurian', फ्राइड: 'fried', राइस: 'rice', मटन: 'mutton',
+  बर्गर: 'burger', पास्ता: 'pasta', पनीर: 'paneer', चिकन: 'chicken',
+  बिरयानी: 'biryani', बिरियानी: 'biryani', डोसा: 'dosa', डोसे: 'dosa',
+  मसाला: 'masala', इडली: 'idli', पराठा: 'paratha', राजमा: 'rajma',
+  चावल: 'rice', नूडल्स: 'noodles', सलाद: 'salad', गुलाब: 'gulab', जामुन: 'jamun',
+  शाकाहारी: 'vegetarian', वेज: 'veg', जैन: 'jain', तीखा: 'spicy', मीठा: 'dessert',
+  दिखाना: 'show', दिखाइये: 'show', दिखा: 'show', बताइए: 'show', बताइये: 'show',
+  ऑप्शन: 'options', ऑप्शंस: 'options', मेन्यू: 'menu', मेनू: 'menu',
+  दिखाओ: 'show', दिखाइए: 'show', बताओ: 'show', विकल्प: 'options',
+  एक: 'one', दो: 'two', तीन: 'three', चार: 'four', पांच: 'five', पाँच: 'five',
+  रुपये: 'rupees', रुपए: 'rupees', के: 'ke', अंदर: 'andar', से: 'se', कम: 'kam',
+  दूध: 'milk', अंडा: 'egg', मूंगफली: 'peanuts', बिना: 'bina', ग्लूटेन: 'gluten',
+};
+
 export function normalize(message: string) {
-  return message.toLowerCase().trim()
+  return message.toLowerCase().normalize('NFC').trim()
+    .replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x966))
+    .replace(/[।॥]+$/u, '')
+    .replace(/[\u0900-\u0963\u200c\u200d]+/gu, word =>
+      hindi[word.replace(/[़\u200c\u200d]/gu, '')] ?? word)
+    .replace(/\b(?:wada|vada)[\s-]*(?:pav|pao)\b/g, 'vada pav')
+    .replace(/\s+/g, ' ')
+    // Resolve spoken prices before the leading number can become a portion count.
+    .replace(/\b(one|two|three|four|five|ten|\d+) (?:सौ|sau|hundred) (?:(?:rupees?|rupaye)(?: (?:ke andar|se kam))?|ke andar|se kam)\b/g,
+      (_, n) => 'under ' + (words[n] ?? Number(n)) * 100)
+    .replace(/^(?:(?:हे|क्या|तुम|आप|प्लीज|कृपया)[ ,]+)*(?:मुझे|मुझको|हमें)\s+(?=one\b|two\b|three\b|four\b|five\b|\d)/, '')
+    .replace(/(?:क्या|kya) (?:क्या|kya) (?:है|हैं|मिलेगा|hai|hain|milega)/g, 'options')
+    .replace(/\bkam spicy\b/g, 'mild')
     .replace(/\b(?:shakahari|shaakahari)\b/g, 'vegetarian')
     .replace(/\b(?:doodh|dudh)\b/g, 'milk')
     .replace(/\b(?:anda|ande)\b/g, 'egg')
     .replace(/\b(?:moongphali|moongfali|mungfali)\b/g, 'peanuts')
     .replace(/\b(peanuts?|milk|egg|gluten|soy)\s+(?:ke bina|nahi|nahin|mat)\b/g, 'without $1')
-    .replace(/\b(?:dikhao|dikhaiye|batao)\b/g, 'show')
+    .replace(/\b(?:dikhao|dikhaiye|dikhana|dikha do|batao|bataiye)\b/g, 'show')
     .replace(/^cart dikha do$/, 'review cart')
     .replace(/^cart (?:khali|khaali) kar do$/, 'clear cart')
     .replace(/\b(?:zyada|bahut) mirch\b/g, 'spicy')
@@ -48,7 +83,7 @@ function preferences(text: string): Filters {
   // An ingredient inside a compound description is not a standalone dish request.
   const query = text.replace(/\brice (?:crepes?|pancakes?|cakes?)\b/g, '')
     .match(
-      /\b(?:paneer biryani|chicken biryani|egg biryani|egg fried rice|fried rice|prawn curry|butter chicken|masala dosa|pav bhaji|vada pav|dal makhani|chole bhature|pani puri|gulab jamun|chilli paneer|kadai paneer|paneer butter masala|paneer|chicken|biryani|dosa|idli|vada|upma|noodles|rice|brownie|salad|prawn|crab|fish|mutton|paratha|rasmalai|chaat|dabeli|khichdi|manchurian|rajma|pizza|burger|pasta)s?\b/,
+      /\b(?:paneer biryani|chicken biryani|egg biryani|egg fried rice|fried rice|prawn curry|butter chicken|masala dosa|pav bhaji|vada pav|bhel puri|dal makhani|chole bhature|pani puri|gulab jamun|chilli paneer|kadai paneer|paneer butter masala|paneer|chicken|biryani|dosa|idli|vada|upma|noodles|rice|brownie|salad|prawn|crab|fish|mutton|paratha|rasmalai|chaat|dabeli|khichdi|manchurian|rajma|thali|pizza|burger|pasta)s?\b/,
     )?.[0]
     .replace(/s$/, '')
     .replace(/^noodle$/, 'noodles');
@@ -132,6 +167,8 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
     }
     if (/^(checkout|preview|review cart|place order|view cart)$/.test(text)) return review();
     const cart = call('view_cart');
+    if (/(?<![\p{L}\p{M}])(?:नहीं|नही|मत)(?![\p{L}\p{M}])/u.test(text))
+      return say('ask', 'I left your cart unchanged. Which dish would you like instead?');
     const pick = text.match(/^pick (d\d{4})$/)?.[1]?.toUpperCase();
     if (pick) {
       if (!suggestions?.ids.includes(pick)) return say('ask', 'Those suggestions changed. What should I find?');
@@ -189,8 +226,6 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
       : undefined;
     if (swap && !old) return say('ask', 'Which dish should I replace?');
     const f = preferences(swap ? text.split(/ for | with /).at(-1)! : text);
-    // Model queries describe food. Restaurant names alone cannot satisfy them.
-    const proposedDish = f.query ? undefined : suggestion?.query?.toLowerCase();
     if (suggestion) {
       f.query ??= suggestion.query;
       f.cuisine ??= suggestion.cuisine;
@@ -239,12 +274,15 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
       cart.total +
       (old ? old.price * old.quantity : 0);
     f.max_price = Math.max(0, Math.floor(remaining / count));
+    const noMatch = 'No exact match' + (f.query ? ' for ' + f.query : '') + ' in ' + s.profile.city;
     const result = call('search_restaurants', f);
     const restaurant = cart.items.length > (old ? 1 : 0) ? cart.items[0].restaurant_id : undefined;
+    // Only an explicit restaurant request may match the venue name alone.
+    const dishName = /\bfrom [a-z ]+ \d+\b/.test(text) ? undefined : f.query?.toLowerCase();
     const candidates = result.results
       .filter((r) => !restaurant || r.restaurant.id === restaurant)
       .flatMap(r => r.items).filter(d => d.id !== old?.id)
-      .filter(d => !proposedDish || d.name.toLowerCase().includes(proposedDish))
+      .filter(d => !dishName || d.name.toLowerCase().includes(dishName))
       .sort((a, b) => /cheapest|budget friendly|sasta/.test(text) ? a.price - b.price
         : /fastest|quickest|jaldi/.test(text) ? a.eta_minutes - b.eta_minutes
         : b.rating - a.rating || a.eta_minutes - b.eta_minutes);
@@ -257,7 +295,7 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
         .flatMap(r => r.items.slice(0, 2)));
     }
     if (!candidates.length)
-      return say('refused', 'No match in ' + s.profile.city +
+      return say('refused', noMatch +
         ' within your preferences and budget. Would you like another cuisine?');
     if ((!candidate || browse) && !swap) {
       const distinct = new Map<string, typeof candidate>();
@@ -267,7 +305,7 @@ export function respond(s: State, message: string, suggestion?: Proposal): Reply
         if (distinct.size === 4) break;
       }
       s.suggestions = { ids: Array.from(distinct.values(), item => item.id), limits, quantity: count };
-      const lead = candidate ? 'Here are some matches.' : 'No exact match in ' + s.profile.city + '. These alternatives fit your limits.';
+      const lead = candidate ? 'Here are some matches.' : noMatch + '. These alternatives fit your limits.';
       return { ...say(candidate ? 'info' : 'refused', lead + ' Select a dish for ' + count + (count === 1 ? ' portion.' : ' portions.')) ,
         choices: Array.from(distinct.values(), d => ({ name: d.name, id: d.id,
           restaurant: d.restaurant_name, price: d.price * count, eta: d.eta_minutes })) };

@@ -9,13 +9,15 @@ COPY . .
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:24-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends gosu && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production TWIGGY_DB=/data/genie.sqlite PORT=3000
+ENV NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production PORT=3000
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.data ./.data
 COPY --from=build --chown=node:node /app/.next ./.next
+COPY --from=build /app/public ./public
 COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/scripts/init-db.mjs /app/scripts/import-legacy.mjs ./scripts/
+COPY --from=build /app/lib/postgres.ts ./lib/
+USER node
 EXPOSE 3000
-# The host mounts an empty volume at /data, independent of the immutable catalogue.
-CMD ["sh","-ec","mkdir -p /data && chown node:node /data && exec gosu node node_modules/.bin/next start -H 0.0.0.0 -p \"$PORT\""]
+CMD ["sh","-ec","node scripts/init-db.mjs && exec node_modules/.bin/next start -H 0.0.0.0 -p \"$PORT\""]

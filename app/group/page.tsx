@@ -1,10 +1,11 @@
 'use client';
+import { ThemeToggle } from '../theme';
 import { useEffect, useState } from 'react';
 import { Plus, ShoppingBag } from 'lucide-react';
 import type { visitCart } from '../../lib/db';
 
 export default function GroupMenu() {
-  const [menu, setMenu] = useState<ReturnType<typeof visitCart>>();
+  const [menu, setMenu] = useState<Awaited<ReturnType<typeof visitCart>>>();
   const [busy, setBusy] = useState(true);
   const [note, setNote] = useState('');
   async function load(dish?: string) {
@@ -31,7 +32,7 @@ export default function GroupMenu() {
     return () => window.removeEventListener('hashchange', reload);
   }, []);
   return <div className="groupMenu">
-    <strong><ShoppingBag size={18}/> Twiggy Genie · Group order</strong>
+    <strong><ShoppingBag size={18}/> Twiggy Genie · Group order<ThemeToggle /></strong>
     <h1>{menu?.restaurant || 'Shared cart'}</h1>
     <p>Add one serving at a time. Only the host can remove items or confirm this simulated order.</p>
     <section>

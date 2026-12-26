@@ -11,7 +11,7 @@ flowchart TD
   MCP --> Tools
   REST[POST /api/commerce/tool] --> Tools
   Tools --> Catalog[Validated v1 catalogue]
-  Tools --> DB[(SQLite user state)]
+  Tools --> DB[(Postgres user state)]
   DB --> Events[Order event stream]
   Events --> UI
 ```
@@ -26,7 +26,7 @@ The assistant extracts cuisine, dish, quantity, time, spice and price hints. Wit
 
 When configured, the server asks an OpenAI-compatible model to call only search_restaurants. It sends the user's current utterance and a fixed tool description. It never includes stored address, order history, credentials, or raw restaurant descriptions in the prompt. A user can still type personal data into a message. The UI indicates when an external planner is enabled.
 
-Zod validates the single proposed search. Explicit local constraints take precedence, and allergy exclusions are combined. The provider cannot propose a checkout, supply an item price, bypass profile checks or override the confirmation state. Network errors, invalid arguments and timeouts fall back to the local parser. The provider call runs outside the SQLite transaction. The transaction reads the current user state again before calculating the reply.
+Zod validates the single proposed search. Explicit local constraints take precedence, and allergy exclusions are combined. The provider cannot propose a checkout, supply an item price, bypass profile checks or override the confirmation state. Network errors, invalid arguments and timeouts fall back to the local parser. The provider call runs outside the Postgres transaction. The transaction reads the current user state again before calculating the reply.
 
 ### Streaming and lifecycle
 
@@ -42,7 +42,7 @@ The chat handler returns newline-delimited JSON containing tool names, paced rep
 | sessions | SHA-256 digest of a random bearer token, owning user ID, expiration timestamp. |
 | User state | Profile, cart lines, active preview, pending chat confirmation, remembered cart constraints and order snapshots. |
 
-SQLite serializes writes with BEGIN IMMEDIATE. The application looks up the authenticated user before invoking a tool, then saves only that user's state. Exceptions roll back. JSON keeps the prototype small but causes growing writes as order history increases. A scaled deployment should use separate order, line and confirmation tables with transaction-level concurrency control.
+Postgres locks the authenticated user's row with SELECT FOR UPDATE inside a transaction. Group additions lock that same host row. JSONB stores the profile, cart, checkout preview and orders together. A rejected mutation rolls back. Checkout compares structured values independent of JSON key order.
 
 ## Checkout invariants
 
@@ -56,8 +56,8 @@ Delivery estimates use the slowest prep time plus great-circle travel at 25 km/h
 
 ## Operations
 
-The container runs one non-root Next.js process after preparing the volume. The validated catalogue lives under /app/.data, separate from /data/genie.sqlite on the volume. Mounting a blank volume therefore preserves menu availability. Sessions expire after 24 hours. Account creation periodically removes stale sessions and expired anonymous profiles. Account, chat and evaluation endpoints have process-local burst limits. Only enable TRUST_PROXY when the last forwarded address is supplied by a trusted reverse proxy. SQLite and in-process limits assume one replica. A multi-replica deployment would need shared transactional storage and shared rate limits.
+The container runs as the node user. It initializes Neon Postgres using DATABASE_URL, then starts Next.js. The catalogue is immutable in /app/.data. Each process reuses a small pg pool with verified TLS for external connections. Sessions expire after 24 hours and registration periodically removes expired sessions and abandoned guest records. Use one replica until burst limits are shared. The optional legacy importer runs once during deployment and never handles live traffic.
 
 ## Shared cart access
 
-The host creates or replaces an invitation through authenticated POST /api/group. Its 32 random bytes travel in a URL fragment. Only the digest and 30-minute expiry live in the host state. POST /api/invite uses the code without cookies. The response contains the restaurant name, eligible dishes, cart line names, quantities and total. It omits profile, history and confirmation IDs. A guest addition runs the normal cart handler in the SQLite write transaction, invalidating pending confirmations. Links close on revocation, replacement, checkout, profile change or an emptied cart. The browser polls while sharing. Host restrictions apply to all additions. Guests must check their own restrictions.
+The host creates or replaces an invitation through authenticated POST /api/group. Its 32 random bytes travel in a URL fragment. Only the digest and 30-minute expiry live in the host state. POST /api/invite uses the code without cookies. The response contains the restaurant name, eligible dishes, cart line names, quantities and total. It omits profile, history and confirmation IDs. A guest addition runs the normal cart handler in the Postgres write transaction, invalidating pending confirmations. Links close on revocation, replacement, checkout, profile change or an emptied cart. The browser polls while sharing. Host restrictions apply to all additions. Guests must check their own restrictions.

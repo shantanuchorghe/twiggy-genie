@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { POST } from '../app/api/eval/token/route.ts';
 import { handleMcp } from '../lib/mcp.ts';
 import { tools } from '../lib/commerce.ts';
-process.env.TWIGGY_DB = ':memory:';
+import '../scripts/test-db.mjs';
 
 test('authenticated SDK client discovers and calls tools through Streamable HTTP', async () => {
   const url = new URL('http://localhost/mcp');

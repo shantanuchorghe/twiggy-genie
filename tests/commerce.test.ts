@@ -5,7 +5,7 @@ import { catalog, profileSchema } from '../lib/catalog.ts';
 import { respond } from '../lib/genie.ts';
 import { register, read, change, login, logout } from '../lib/db.ts';
 
-process.env.TWIGGY_DB = ':memory:';
+import '../scripts/test-db.mjs';
 const profile = profileSchema.parse({ city: 'Bengaluru', diet: 'veg', budget: 5000 });
 const add = (s: ReturnType<typeof fresh>, id = 'D0001', quantity = 1) =>
   tools.add_to_cart.call(s, { dish_id: id, quantity });
@@ -72,19 +72,20 @@ test('natural language edits refresh the preview and a refusal withdraws consent
   respond(s, 'yes');
   assert.equal(s.orders.length, 0);
 });
-test('SQLite sessions isolate accounts, roll back failed changes and support logout', () => {
-  const a = register(profile, 'test@example.invalid', 'test-passphrase'),
-    b = register(profile);
-  change(a, (s) => add(s));
-  assert.equal(read(b).cart.total, 0);
-  assert.throws(() =>
+test('Postgres sessions isolate accounts, roll back failed changes and support logout', async () => {
+  const email = crypto.randomUUID() + '@example.invalid';
+  const a = await register(profile, email, 'test-passphrase'),
+    b = await register(profile);
+  await change(a, (s) => add(s));
+  assert.equal((await read(b)).cart.total, 0);
+  await assert.rejects(() =>
     change(a, (s) => {
       add(s);
       throw Error('rollback');
     }),
   );
-  assert.equal(read(login('test@example.invalid', 'test-passphrase')).cart.total, 343);
-  assert.throws(() => login('test@example.invalid', 'wrong-password'));
-  logout(a);
-  assert.throws(() => read(a));
+  assert.equal((await read(await login(email, 'test-passphrase'))).cart.total, 343);
+  await assert.rejects(() => login(email, 'wrong-password'));
+  await logout(a);
+  await assert.rejects(() => read(a));
 });

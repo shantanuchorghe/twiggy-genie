@@ -7,26 +7,31 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "db:init": "node --env-file-if-exists=.env.local scripts/init-db.mjs",
+    "predev": "npm run db:init",
+    "prestart": "npm run db:init",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts",
+    "test": "node --env-file-if-exists=.env.test.local --test tests/*.test.ts",
     "seed": "node scripts/seed.mjs",
-    "eval": "node scripts/eval.mjs",
-    "smoke": "node scripts/smoke.mjs",
+    "eval": "node --env-file-if-exists=.env.test.local scripts/eval.mjs",
+    "smoke": "node --env-file-if-exists=.env.test.local scripts/smoke.mjs",
     "test:browser": "node scripts/browser.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "fflate": "0.8.4",
     "lucide-react": "1.86.0",
+    "pg": "8.23.1",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

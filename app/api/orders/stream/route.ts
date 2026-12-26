@@ -3,13 +3,14 @@ import { tools } from '../../../../lib/commerce.ts';
 
 export const dynamic = 'force-dynamic';
 
-export function GET(request: Request) {
+export async function GET(request: Request) {
   const token = request.headers.get('cookie')?.match(/(?:^|;\s*)genie=([a-f0-9]+)/)?.[1] ?? '';
   const order_id = new URL(request.url).searchParams.get('id');
-  function track() {
-    return tools.track_order.call(read(token), { order_id });
+  async function track() {
+    return tools.track_order.call(await read(token), { order_id });
   }
-  try { track(); } catch (e) {
+  let first: Awaited<ReturnType<typeof track>> | undefined;
+  try { first = await track(); } catch (e) {
     return new Response(null, { status: e instanceof Unauthorized ? 401 : 404 });
   }
   const encoder = new TextEncoder();
@@ -26,10 +27,12 @@ export function GET(request: Request) {
         request.signal.removeEventListener('abort', finish);
         controller.close();
       };
-      function update() {
+      async function update() {
         if (stopped) return;
         try {
-          const order = track();
+          const order = first ?? await track();
+          first = undefined;
+          if (stopped) return;
           if (status !== order.status) {
             controller.enqueue(encoder.encode('data: ' + JSON.stringify(order) + '\n\n'));
             status = order.status;

@@ -7,5 +7,5 @@ export async function POST(request: Request) {
   const profile = profileSchema.safeParse(await request.json().catch(() => null));
   if (!profile.success)
     return Response.json({ error: 'Check your city, diet, allergens and budget.' }, { status: 400 });
-  return Response.json({ token: register(profile.data) }, { headers: { 'Cache-Control': 'no-store' } });
+  return Response.json({ token: await register(profile.data) }, { headers: { 'Cache-Control': 'no-store' } });
 }

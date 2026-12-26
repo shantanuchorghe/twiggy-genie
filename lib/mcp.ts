@@ -9,7 +9,7 @@ export async function handleMcp(request: Request) {
     return new Response('Invalid origin', { status: 403 });
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
   try {
-    read(token);
+    await read(token);
   } catch (e) {
     if (e instanceof Unauthorized)
       return new Response('Bearer token required', {
@@ -25,7 +25,7 @@ export async function handleMcp(request: Request) {
       { description: tool.description, inputSchema: tool.input, outputSchema: tool.output },
       async (args: unknown) => {
         try {
-          const data = change(token, (s) => tool.call(s, args));
+          const data = await change(token, (s) => tool.call(s, args));
           return {
             content: [{ type: 'text' as const, text: JSON.stringify(data) }],
             structuredContent: data,

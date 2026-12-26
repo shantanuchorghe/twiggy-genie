@@ -1,7 +1,4 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,11 +6,11 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const remote = process.env.SMOKE_URL;
 const base = remote || 'http://127.0.0.1:3187';
-const dir = await mkdtemp(join(tmpdir(), 'twiggy-'));
+if (!remote) await import('./test-db.mjs');
 const server = remote ? null : spawn(process.execPath,
   ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3187'], {
     stdio: 'inherit',
-    env: { ...process.env, TWIGGY_DB: join(dir, 'smoke.sqlite'), GEMINI_API_KEY: '', GROQ_API_KEY: '', GENIE_API_KEY: '' },
+    env: { ...process.env, SQLITE_IMPORT_PATH: '', GEMINI_API_KEY: '', GROQ_API_KEY: '', GENIE_API_KEY: '' },
   });
 const client = new Client({ name: 'twiggy-live-test', version: '1.0' });
 async function post(path, body, token) {
@@ -72,5 +69,4 @@ try {
     await Promise.race([exited, sleep(3000)]);
     if (server.exitCode === null && !server.signalCode) server.kill('SIGKILL');
   }
-  await rm(dir, { recursive: true, force: true });
 }

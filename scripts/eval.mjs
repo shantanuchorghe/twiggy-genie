@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { POST as issue } from '../app/api/eval/token/route.ts';
 import { POST as chat } from '../app/api/[...path]/route.ts';
 
-process.env.TWIGGY_DB = ':memory:';
+import '../scripts/test-db.mjs';
 // Keep runs deterministic and avoid external spend.
 process.env.GEMINI_API_KEY = process.env.GROQ_API_KEY = process.env.GENIE_API_KEY = '';
 const cases = JSON.parse(readFileSync('.data/intents.json', 'utf8'));

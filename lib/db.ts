@@ -1,92 +1,76 @@
-import { DatabaseSync } from 'node:sqlite';
+import type { PoolClient } from 'pg';
+import { pool, transaction } from './postgres.ts';
 import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { tools, fresh, RuleError, type State } from './commerce.ts';
 import type { Profile } from './catalog.ts';
 
-let connection: DatabaseSync;
-function db() {
-  if (!connection) {
-    connection = new DatabaseSync(process.env.TWIGGY_DB || '.data/genie.sqlite');
-    connection.exec(`PRAGMA busy_timeout=5000;
-      CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password TEXT,state TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),expires INTEGER);`);
-  }
-  return connection;
-}
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-export function checkStorage() {
-  return db().prepare('SELECT 1 FROM users LIMIT 1').get() !== null;
+export async function checkStorage() {
+  await pool().query('SELECT u.state, s.expires FROM twiggy_users u JOIN twiggy_sessions s ON s.user_id=u.id LIMIT 0');
+  return true;
 }
 
-// Guest profiles and test tokens have a bounded lifetime. Registered users keep order history.
 let lastSweep = 0;
-function sweep() {
+async function sweep(client: PoolClient) {
   const now = Date.now();
   if (now - lastSweep < 3600000) return;
-  db().prepare('DELETE FROM sessions WHERE expires <= ?').run(now);
-  db().exec('DELETE FROM users WHERE email IS NULL AND id NOT IN (SELECT user_id FROM sessions)');
+  await client.query('DELETE FROM twiggy_sessions WHERE expires <= $1', [now]);
+  await client.query('DELETE FROM twiggy_users u WHERE email IS NULL AND NOT EXISTS (SELECT 1 FROM twiggy_sessions s WHERE s.user_id=u.id)');
   lastSweep = now;
 }
 
-function session(id: number | bigint) {
+async function session(client: PoolClient, id: string) {
   const token = randomBytes(32).toString('hex');
-  db()
-    .prepare('INSERT INTO sessions VALUES (?,?,?)')
-    .run(digest(token), id, Date.now() + 86400000);
+  await client.query('INSERT INTO twiggy_sessions(hash,user_id,expires) VALUES ($1,$2,$3)',
+    [digest(token), id, Date.now() + 86400000]);
   return token;
 }
-export function register(profile: Profile, email?: string, password?: string) {
-  sweep();
+
+export async function register(profile: Profile, email?: string, password?: string) {
   const salt = randomBytes(16).toString('hex');
   const hash = password ? salt + ':' + scryptSync(password, salt, 64).toString('hex') : null;
-  const r = db()
-    .prepare('INSERT OR IGNORE INTO users(email,password,state) VALUES(?,?,?)')
-    .run(email ?? null, hash, JSON.stringify(fresh(profile)));
-  if (!r.changes) throw new RuleError('That email is already registered.');
-  return session(r.lastInsertRowid);
+  return transaction(async client => {
+    await sweep(client);
+    const { rows } = await client.query(
+      'INSERT INTO twiggy_users(email,password,state) VALUES ($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id',
+      [email ?? null, hash, fresh(profile)]);
+    if (!rows.length) throw new RuleError('That email is already registered.');
+    return session(client, rows[0].id);
+  });
 }
-export function login(email: string, password: string) {
-  const user = db().prepare('SELECT id,password FROM users WHERE email=?').get(email);
+export async function login(email: string, password: string) {
+  const { rows: [user] } = await pool().query('SELECT id,password FROM twiggy_users WHERE email=$1', [email]);
   const [salt, hash] = String(user?.password ?? 'missing:').split(':');
   const key = scryptSync(password, salt, 64);
   if (!user || !timingSafeEqual(key, Buffer.from(hash, 'hex')))
     throw new RuleError('Check your email and password.');
-  return session(Number(user.id));
+  return transaction(client => session(client, user.id));
 }
-export function logout(token: string) {
-  db().prepare('DELETE FROM sessions WHERE hash=?').run(digest(token));
+export async function logout(token: string) {
+  await pool().query('DELETE FROM twiggy_sessions WHERE hash=$1', [digest(token)]);
 }
 export class Unauthorized extends Error {}
-function lookup(token: string) {
-  const row = db()
-    .prepare(
-      'SELECT users.id, state FROM users JOIN sessions ON users.id=sessions.user_id WHERE hash=? AND expires>?',
-    )
-    .get(digest(token), Date.now());
-  if (!row) throw new Unauthorized('Sign in again.');
-  return { id: Number(row.id), state: JSON.parse(String(row.state)) as State };
-}
-export function read(token: string) {
-  return lookup(token).state;
-}
-export function change<T>(token: string, fn: (s: State) => T) {
-  return transaction(() => lookup(token), fn);
+const lookup = `SELECT u.id, u.state FROM twiggy_users u JOIN twiggy_sessions s
+  ON u.id=s.user_id WHERE s.hash=$1 AND s.expires>$2`;
+export async function read(token: string): Promise<State> {
+  if (!token) throw new Unauthorized('Sign in again.');
+  const { rows: [user] } = await pool().query(lookup, [digest(token), Date.now()]);
+  if (!user) throw new Unauthorized('Sign in again.');
+  return user.state;
 }
 
-function transaction<T>(load: () => { id: number; state: State }, fn: (s: State) => T) {
-  // Serialize validation and update, including consumption of the checkout ID.
-  const sql = db();
-  sql.exec('BEGIN IMMEDIATE');
-  try {
-    const { id, state } = load();
-    const result = fn(state);
-    sql.prepare('UPDATE users SET state=? WHERE id=?').run(JSON.stringify(state), id);
-    sql.exec('COMMIT');
+function update<T>(sql: string, args: unknown[], missing: Error, fn: (s: State) => T) {
+  return transaction(async client => {
+    // Lock the host row for both owner and guest edits, including confirmation consumption.
+    const { rows: [user] } = await client.query<{ id: string; state: State }>(sql + ' FOR UPDATE OF u', args);
+    if (!user) throw missing;
+    const result = fn(user.state);
+    await client.query('UPDATE twiggy_users SET state=$1 WHERE id=$2', [user.state, user.id]);
     return result;
-  } catch (error) {
-    sql.exec('ROLLBACK');
-    throw error;
-  }
+  });
+}
+export function change<T>(token: string, fn: (s: State) => T) {
+  return update(lookup, [digest(token), Date.now()], new Unauthorized('Sign in again.'), fn);
 }
 
 export function shareCart(token: string, open: boolean) {
@@ -105,12 +89,8 @@ export function shareCart(token: string, open: boolean) {
 // The invitation permits reading this restaurant's eligible menu and adding one serving.
 // Never expose a host session, profile, order history or checkout capability.
 export function visitCart(code: string, dish?: string) {
-  return transaction(() => {
-    const row = db().prepare("SELECT id,state FROM users WHERE json_extract(state,'$.group.hash')=?")
-      .get(digest(code));
-    if (!row) throw new RuleError('This invitation has closed.');
-    return { id: Number(row.id), state: JSON.parse(String(row.state)) as State };
-  }, s => {
+  return update("SELECT id,state FROM twiggy_users u WHERE state #>> '{group,hash}'=$1",
+    [digest(code)], new RuleError('This invitation has closed.'), s => {
     const restaurant_id = s.cart.items[0]?.restaurant_id;
     if (!restaurant_id || !s.group || s.group.expires <= Date.now())
       throw new RuleError('This invitation has expired.');
